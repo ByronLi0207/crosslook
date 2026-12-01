@@ -49,9 +49,11 @@ The script starts a temporary loopback server. On Linux, the CI jobs add
 ## Release checks
 
 Run `npm run check:release` in a checkout with the full history before preparing
-the release. Both scan modes check files, staged bytes, reachable historical
-blobs and paths, and commit messages. The release mode also checks the required
-placeholder author and committer identity. A release operator can supply
+the release. Release mode rejects shallow checkouts and checks the required
+placeholder author and committer identity. Both scan modes check files, staged
+bytes, reachable historical blobs and paths, and commit messages. In a shallow
+checkout, contributor mode scans the history available to that checkout.
+A release operator can supply
 specific private names locally through the newline-separated
 `CROSSLOOK_PRIVATE_TERMS` environment variable. Additions such as screenshots
 need a visual pass for visible non-English text, private details, or machine

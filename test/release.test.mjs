@@ -2,10 +2,16 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
 
 const scratch = fileURLToPath(new URL('../coverage/', import.meta.url));
+
+function runScan(cwd, ...args) {
+  return spawnSync(process.execPath, ['scripts/check-release.mjs', ...args], {
+    cwd, encoding: 'utf8', env: { ...process.env, CROSSLOOK_PRIVATE_TERMS: '' },
+  });
+}
 
 function fixture(t) {
   mkdirSync(scratch, { recursive: true });
@@ -27,9 +33,7 @@ function fixture(t) {
         '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=scripts',
         'commit', '--quiet', '-m', message);
     },
-    scan: (...args) => spawnSync(process.execPath, ['scripts/check-release.mjs', ...args], {
-      cwd, encoding: 'utf8', env: { ...process.env, CROSSLOOK_PRIVATE_TERMS: '' },
-    }),
+    scan: (...args) => runScan(cwd, ...args),
   };
 }
 
@@ -40,6 +44,33 @@ test('contributor scans allow ordinary commit identities and retain strict relea
   const contributor = scan('--contributor');
   assert.equal(contributor.status, 0, contributor.stderr + contributor.stdout);
   assert.equal(scan().status, 1);
+});
+
+test('strict release scans require full history and contributor scans allow shallow checkouts', t => {
+  const { cwd, git, write, commit, scan } = fixture(t);
+  write('example.txt', 'First version.\n');
+  commit('Add first fixture');
+  write('example.txt', 'Second version.\n');
+  commit('Update fixture');
+
+  const shallow = mkdtempSync(join(scratch, 'release-shallow-'));
+  t.after(() => rmSync(shallow, { recursive: true, force: true }));
+  git('clone', '--quiet', '--depth=1', pathToFileURL(cwd).href, shallow);
+
+  const strict = runScan(shallow);
+  assert.equal(strict.status, 2, strict.stderr + strict.stdout);
+  assert.equal(strict.stdout, '');
+  assert.match(strict.stderr, /full Git history.+shallow checkout/);
+  for (const location of [cwd, shallow, pathToFileURL(cwd).href]) {
+    assert.ok(!strict.stderr.includes(location));
+  }
+
+  const partial = runScan(shallow, '--contributor');
+  assert.equal(partial.status, 0, partial.stderr + partial.stdout);
+  assert.match(partial.stdout, /Reachable historical blobs scanned: 2\b/);
+  const full = scan();
+  assert.equal(full.status, 0, full.stderr + full.stdout);
+  assert.match(full.stdout, /Reachable historical blobs scanned: 3\b/);
 });
 
 test('the release scan finds deleted blobs and historical names without repeating or printing secrets', t => {

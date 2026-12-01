@@ -134,6 +134,10 @@ function main() {
     return 2;
   }
   const contributor = args[0] === '--contributor';
+  if (!contributor && git(['rev-parse', '--is-shallow-repository']).trim() === 'true') {
+    console.error('Release scan requires full Git history. Use a full checkout or run git fetch --unshallow from the shallow checkout.');
+    return 2;
+  }
   const historicalBlobs = scanHistory(contributor);
   const fileCount = scanWorktree();
   console.log(`Files scanned: ${fileCount}`);
