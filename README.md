@@ -61,7 +61,17 @@ Replay the bundled four-row file from the repository root. Alpha and the alterna
 npm run demo -- --horizon 2 --stride 1 --alpha 0.05 --alternative 0.6 --pairs docs/example-pairs.csv
 ```
 
-At horizon 2 and stride 1, the two discordances reach both scheduled looks, including the final look. All four rules report no rejection. Substitute your own file path and choose the plan before viewing the data. Run `npm run demo -- --help` for options. Add `--csv` and use `npm run --silent` to write only design rows.
+At horizon 2 and stride 1, the two discordances reach both scheduled looks, including the final look. All four rules report no rejection.
+
+Use the same file with a longer plan to see an incomplete replay.
+
+```sh
+npm run demo -- --horizon 6 --stride 5 --pairs docs/example-pairs.csv
+```
+
+The scheduled looks are at discordances 5 and 6. With two discordances in the file, the summary reports zero scheduled looks reached and the final-only rule reports `Final look not reached`.
+
+Save the CSV snippet as `pairs.csv` and pass `--pairs pairs.csv` to run a local copy. Choose the plan before viewing the data. Run `npm run demo -- --help` for options. Add `--csv` and use `npm run --silent` to write only design rows.
 
 ## Rules and assumptions
 

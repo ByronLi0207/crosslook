@@ -65,17 +65,22 @@ test('synthetic replay at horizon six and alpha 0.20 reports each first rejectio
 });
 
 test('CLI keeps decimal alpha on both sides of an exact threshold', () => {
-  const flags = ['--horizon', '5', '--stride', '5'];
-  for (const [alpha, mass] of [
-    ['0.062499999999999999', 0], ['0.0625', 0.0625], ['0.062500000000000001', 0.0625],
-  ]) {
-    const result = run('--csv', ...flags, '--alpha', alpha);
-    assert.equal(result.status, 0, result.stderr);
-    const fixed = result.stdout.split('\n')[1].split(',');
-    assert.equal(fixed[2], alpha);
-    assert.equal(Number(fixed[8]), mass);
+  const cutoffs = [
+    ['5', '0.062499999999999999', '0.0625', '0.062500000000000001'],
+    ['6', '0.031249999999999999', '0.03125', '0.031250000000000001'],
+  ];
+  for (const [horizon, below, equal, above] of cutoffs) {
+    const flags = ['--horizon', horizon, '--stride', horizon];
+    for (const [alpha, mass] of [[below, 0], [equal, Number(equal)], [above, Number(equal)]]) {
+      const result = run('--csv', ...flags, '--alpha', alpha);
+      assert.equal(result.status, 0, result.stderr);
+      const fixed = result.stdout.split('\n')[1].split(',');
+      assert.equal(fixed[2], alpha);
+      assert.equal(Number(fixed[8]), mass, `horizon ${horizon}, alpha ${alpha}`);
+    }
   }
-  assert.match(run(...flags, '--alpha', '0.062499999999999999').stdout, /^Target 6\.2499999999999999%/m);
+  const precise = run('--horizon', '5', '--stride', '5', '--alpha', cutoffs[0][1]);
+  assert.match(precise.stdout, /^Target 6\.2499999999999999%/m);
 });
 
 test('CLI rejects invalid settings and malformed or oversized input before emitting CSV', t => {

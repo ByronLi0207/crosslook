@@ -148,6 +148,10 @@ async function checkExactAlpha(page) {
     assert.equal(fields.alpha, exactAlpha, 'The CSV must preserve the entered alpha as a fraction.');
     assert.equal(Number(fields.null_cumulative), risk);
   }
+
+  const summary = page.locator('#replay-summary[role="status"]');
+  await summary.filter({ hasText: '5 of 5 planned discordant pairs and 1 of 1 scheduled looks' })
+    .waitFor({ state: 'attached' });
 }
 
 async function waitForTarget(page, percent) {
