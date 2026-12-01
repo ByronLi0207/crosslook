@@ -4,7 +4,7 @@
 
 - Preserved decimal alpha through cutoff comparisons and CSV export. The CLI now reports the replay status of all four policies for every design.
 - Added a bundled paired CSV and documented the expected output of its replay. The preview now explains how to recover from an occupied port.
-- Paired selected-look null risk with power, distinguished discordance counts from scheduled looks, and exposed units and replay status to assistive technology.
+- Fixed pointer clicks on the chart scenario labels in Firefox. Paired selected-look null risk with power, distinguished discordance counts from scheduled looks, and exposed units and replay status to assistive technology.
 - Moved browser design changes and replays to a worker. Clarified integer exactness and complexity. Extended regression coverage to browser precision, replay, and the Chromium, Firefox, and WebKit CI matrix.
 
 - Clarified nominal and attained error rates, rounded null probabilities, and binary64 alternative power.

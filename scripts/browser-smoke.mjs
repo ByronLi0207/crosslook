@@ -72,7 +72,15 @@ async function runSmoke(page, origin) {
   await slider.press('ArrowLeft');
   assert.equal(await slider.getAttribute('aria-valuetext'), '99 discordant pairs');
   await page.locator('label[for="view-null"]').click();
-  assert.ok(await page.getByRole('radio', { name: 'Null' }).isChecked());
+  const nullOption = page.getByRole('radio', { name: 'Null' });
+  assert.ok(await nullOption.isChecked());
+  const alternativeOption = page.getByRole('radio', { name: 'Alternative' });
+  await alternativeOption.focus();
+  await alternativeOption.press('Space');
+  assert.ok(await alternativeOption.isChecked());
+  await nullOption.focus();
+  await nullOption.press('Space');
+  assert.ok(await nullOption.isChecked());
 
   const file = page.locator('#csv-input');
   const workerStarted = page.waitForEvent('worker');

@@ -170,7 +170,7 @@ h1 {
   border-radius: 7px;
   background: var(--soft);
 }
-.mode-toggle input { position: absolute; opacity: 0; }
+.mode-toggle input { position: absolute; opacity: 0; pointer-events: none; }
 .mode-toggle input:focus-visible + label { outline: 2px solid var(--blue); outline-offset: -1px; }
 .mode-toggle label { padding: .3rem .55rem; border-radius: 5px; font-size: .77rem; cursor: pointer; }
 .mode-toggle input:checked + label { background: var(--surface); font-weight: 750; box-shadow: 0 1px 3px #17252d1f; }
