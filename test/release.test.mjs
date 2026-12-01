@@ -177,6 +177,58 @@ test('scans index bytes even when a later worktree edit removes them', t => {
   assert.match(result.stdout, /Unexpected email matches: 1\b/);
 });
 
+test('release scans redact home-relative paths and common credential formats in deleted blobs', t => {
+  const { git, write, commit, scan } = fixture(t);
+  const home = '$' + 'HOME';
+  const bracedHome = '$' + '{HOME}';
+  const userProfile = '%' + 'USERPROFILE' + '%';
+  const powershellProfile = '$' + 'env:USERPROFILE';
+  const paths = [
+    ['~', 'Research', 'draft'].join('/'),
+    ['~', '.ssh', 'config'].join('/'),
+    [home, 'notes'].join('/'),
+    [bracedHome, '.config', 'tool'].join('/'),
+    [userProfile, 'Documents', 'draft'].join('\\'),
+    [powershellProfile, 'Projects', 'draft'].join('\\'),
+  ];
+  const tokens = [
+    ['sk', 'live', 'A'.repeat(24)].join('_'),
+    ['rk', 'live', 'B'.repeat(32)].join('_'),
+    ['sk', 'test', 'C'.repeat(24)].join('_'),
+    'AI' + 'za' + 'D'.repeat(34) + '-',
+    'npm' + '_' + 'E'.repeat(36),
+    'glpat' + '-' + 'F'.repeat(19) + '_',
+    'glpat' + '-' + 'G'.repeat(27) + '.' + 'a'.repeat(9),
+  ];
+  write('public.txt', [
+    'https://example.invalid/' + ['~', 'about'].join('/'),
+    home,
+    bracedHome,
+    userProfile,
+    ['pk', 'live', 'A'.repeat(24)].join('_'),
+    'AI' + 'za' + 'short',
+    'npm' + '_' + 'config_registry',
+  ].join('\n'));
+  commit('Add public near misses');
+  const clean = scan();
+  assert.equal(clean.status, 0, clean.stderr + clean.stdout);
+
+  write('draft.txt', [...paths, ...tokens].join('\n'));
+  commit('Add local fixture');
+  git('rm', '--quiet', 'draft.txt');
+  commit('Delete local fixture');
+
+  for (const mode of [[], ['--contributor']]) {
+    const result = scan(...mode);
+    const output = result.stdout + result.stderr;
+    assert.equal(result.status, 1, output);
+    assert.match(result.stdout, new RegExp(`Local path matches: ${paths.length}\\b`));
+    assert.match(result.stdout, new RegExp(`Credential pattern matches: ${tokens.length}\\b`));
+    assert.match(result.stderr, /flagged Git blob [a-f0-9]{12}\./);
+    for (const value of [...paths, ...tokens]) assert.ok(!output.includes(value));
+  }
+});
+
 test('PNG pixel compression does not mask checks of plain and compressed metadata', t => {
   const { write, commit, scan } = fixture(t);
   const privatePath = ['', 'home', 'fixture', 'image'].join('/');
@@ -190,7 +242,9 @@ test('PNG pixel compression does not mask checks of plain and compressed metadat
   assert.equal(clean.status, 0, clean.stderr + clean.stdout);
   assert.match(clean.stdout, /Local path matches: 0\b/);
 
-  const translatedText = Buffer.from(privatePath + String.fromCodePoint(0x4e00));
+  const homePath = ['~', 'Pictures', 'fixture'].join('/');
+  const token = 'npm' + '_' + 'A'.repeat(36);
+  const translatedText = Buffer.from([privatePath + String.fromCodePoint(0x4e00), homePath, token].join('\n'));
   const metadata = [
     pngChunk('tEXt', Buffer.concat([Buffer.from('Origin\0'), pixels])),
     pngChunk('zTXt', Buffer.concat([Buffer.from('Source\0\0'), deflateSync(pixels)])),
@@ -201,7 +255,10 @@ test('PNG pixel compression does not mask checks of plain and compressed metadat
 
   const flagged = scan();
   assert.equal(flagged.status, 1, flagged.stderr + flagged.stdout);
-  assert.match(flagged.stdout, /Local path matches: 3\b/);
+  assert.match(flagged.stdout, /Local path matches: 4\b/);
+  assert.match(flagged.stdout, /Credential pattern matches: 1\b/);
   assert.match(flagged.stdout, /CJK characters: 1\b/);
-  assert.ok(!(flagged.stdout + flagged.stderr).includes(privatePath));
+  for (const value of [privatePath, homePath, token]) {
+    assert.ok(!(flagged.stdout + flagged.stderr).includes(value));
+  }
 });

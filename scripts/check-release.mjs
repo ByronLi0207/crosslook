@@ -16,6 +16,9 @@ const privatePaths = [
   /(?<![A-Z0-9._/-])(?:file:\/\/)?\/(?:Users|home|root|Volumes|(?:private\/)?var\/folders)\//gi,
   /(?<![A-Z0-9_])[A-Z]:[\\/]+[A-Z0-9_.-]/gi,
   /\\\\[A-Z0-9_.-]+[\\/]+[A-Z0-9_.$-]+/gi,
+  // A preceding path separator usually makes these a URL or path segment.
+  /(?<![\w./\\$-])~[\\/]+(?=[\p{L}\p{N}_.-])/gu,
+  /(?<![\w./\\$-])(?:\$(?:(?:env:)?(?:HOME|USERPROFILE)|\{(?:HOME|USERPROFILE)\})|%USERPROFILE%)[\\/]+(?=[\p{L}\p{N}_.-])/giu,
 ];
 const email = /[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)+/gi;
 const credentials = [
@@ -23,6 +26,10 @@ const credentials = [
   /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g,
   /\bxox[baprs]-[A-Za-z0-9-]{20,}\b/g,
   /\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}\b/g,
+  /\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{24,}\b/g,
+  /\bAIza[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])/g,
+  /\bnpm_[A-Za-z0-9]{36}\b/g,
+  /\bglpat-(?:[A-Za-z0-9_-]{27,300}\.[0-9a-z]{9}|[A-Za-z0-9_-]{20})(?![A-Za-z0-9_-])/g,
   /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/g,
 ];
 const placeholderEmail = ['noreply', 'example.com'].join('@');

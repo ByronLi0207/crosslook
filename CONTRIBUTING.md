@@ -3,8 +3,8 @@
 Crosslook uses native JavaScript modules in the browser and Node.js 22 or later.
 There are no runtime npm dependencies. Serve the site with `npm start` and run
 the checks with `npm test`, `npm run demo`, and
-`npm run check:release -- --contributor`. This is the scan mode used in CI
-and accepts contributors' ordinary Git author and committer identities.
+`npm run check:release -- --contributor`. CI uses this contributor-mode scan,
+which accepts ordinary Git author, committer, and annotated tagger identities.
 
 Use small changes with a deterministic example for changes to statistical
 behavior. Keep probability and boundary calculations in `docs/engine.mjs`
@@ -54,6 +54,8 @@ placeholder identities for authors, committers, and annotated taggers. Both
 modes scan files, staged bytes, reachable historical blobs and paths, commit
 messages, Git ref names, and annotated tag names and messages. Contributor mode
 allows ordinary Git identities and scans the history available in its checkout.
+The pattern checks cover absolute and common home-relative paths and known
+credential formats, including Stripe, Google API, npm, and GitLab keys and tokens.
 A release operator can supply
 specific private names locally through the newline-separated
 `CROSSLOOK_PRIVATE_TERMS` environment variable. The scanner checks PNG text
