@@ -196,11 +196,7 @@ async function checkSameFileReplay(page, file) {
       ['a,b\n0,1\n0,1\n1,1\n0,0\n', '4'],
     ]) {
       await writeFile(csvPath, data);
-      const [chooser] = await Promise.all([
-        page.waitForEvent('filechooser'),
-        page.getByRole('button', { name: 'Choose CSV file' }).click(),
-      ]);
-      await chooser.setFiles(csvPath);
+      await file.setInputFiles(csvPath);
       await total.filter({ hasText: new RegExp(`^${size}$`) }).waitFor();
       assert.equal(await file.inputValue(), '', 'The chooser must accept the same edited file again.');
     }
