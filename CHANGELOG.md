@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Stabilized total-case binomial tails for larger caps and deterministic discordance rates. Added planning inputs and exact null-risk eligibility checks.
+- Calculated observed e-values directly and added directional probabilities, cumulative endpoint flags, and the exact ceiling decision to the audit CSV.
+- Kept the attained-risk caveat next to power and flagged rules above target in both chart views. Extracted and tested applied-analysis, draft, and Undo state transitions.
+- Put the paired-classifier walkthrough and planning workflow next to local setup. Pinned the optional gsDesign environment and verified an off-stride comparison as well as the crossing example.
+
 - Distinguished rounded probability endpoints from exact certainty or impossibility and showed A- and B-favoring first-crossing power alongside two-sided totals in the browser.
 - Labeled the applied audit horizon and distinguished the replay window from each rule's stop. Added numeric look navigation, undo for example replacement, and a restore action for the default plan and replay.
 - Moved canvas drawing into a dedicated module and refreshed the audit and replay screenshots.

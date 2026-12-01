@@ -38,10 +38,38 @@
     <h2 class="metrics-heading" id="metrics-title">False-positive risk under the null</h2>
     <p class="metrics-scope">Under the null, A and B are equally likely to win given the prior outcomes and a discordance. The horizon counts discordant pairs. Planning for a total case limit also requires a model for concordances.</p>
     <section class="metrics" aria-labelledby="metrics-title" id="metrics">
-      <div class="metric" data-policy="naive"><span class="metric-label"></span><strong data-metric="naive">&mdash;</strong><span class="metric-note">Ordinary p-value at each look</span></div>
-      <div class="metric" data-policy="fixed"><span class="metric-label"></span><strong data-metric="fixed">&mdash;</strong><span class="metric-note">Same p-value, one test</span></div>
-      <div class="metric" data-policy="spending"><span class="metric-label"></span><strong data-metric="spending">&mdash;</strong><span class="metric-note">Prebudgeted false positives</span></div>
-      <div class="metric" data-policy="anytime"><span class="metric-label"></span><strong data-metric="anytime">&mdash;</strong><span class="metric-note">E-process at each look</span></div>
+      <div class="metric" data-policy="naive">
+        <span class="metric-label"></span>
+        <div class="metric-value">
+          <strong data-metric="naive">&mdash;</strong>
+          <span class="ceiling-warning" data-metric-ceiling="naive" hidden>Above target</span>
+        </div>
+        <span class="metric-note">Ordinary p-value at each look</span>
+      </div>
+      <div class="metric" data-policy="fixed">
+        <span class="metric-label"></span>
+        <div class="metric-value">
+          <strong data-metric="fixed">&mdash;</strong>
+          <span class="ceiling-warning" data-metric-ceiling="fixed" hidden>Above target</span>
+        </div>
+        <span class="metric-note">Same p-value, one test</span>
+      </div>
+      <div class="metric" data-policy="spending">
+        <span class="metric-label"></span>
+        <div class="metric-value">
+          <strong data-metric="spending">&mdash;</strong>
+          <span class="ceiling-warning" data-metric-ceiling="spending" hidden>Above target</span>
+        </div>
+        <span class="metric-note">Prebudgeted false positives</span>
+      </div>
+      <div class="metric" data-policy="anytime">
+        <span class="metric-label"></span>
+        <div class="metric-value">
+          <strong data-metric="anytime">&mdash;</strong>
+          <span class="ceiling-warning" data-metric-ceiling="anytime" hidden>Above target</span>
+        </div>
+        <span class="metric-note">E-process at each look</span>
+      </div>
     </section>
 
     <section class="workspace" aria-label="Stopping rule comparison">
@@ -82,7 +110,10 @@
             <tr>
               <th scope="col">Rule</th>
               <th scope="col">Null risk</th>
-              <th scope="col">Alternative power <span class="sr-only">by first rejection direction</span></th>
+              <th scope="col">
+                Alternative power <span class="sr-only">by first rejection direction</span>
+                <span class="power-risk-note">Rules can have different attained false-positive rates.</span>
+              </th>
               <th scope="col">Rejection cutoffs (A wins)</th>
             </tr>
           </thead>

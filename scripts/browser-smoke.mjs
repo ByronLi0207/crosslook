@@ -70,6 +70,9 @@ async function checkChartAndKeyboard(page) {
   assert.equal(await page.locator('[data-metric="naive"]').innerText(), '22.73%');
   assert.equal(await page.locator('[data-metric="fixed"]').innerText(), '3.52%');
   assert.equal(await page.locator('.metric[data-policy="naive"] .metric-label').innerText(), 'Repeated peeking');
+  const horizonWarning = page.locator('[data-metric-ceiling="naive"]');
+  assert.equal(await horizonWarning.innerText(), 'Above target');
+  assert.equal(await page.locator('[data-metric-ceiling="fixed"]').isVisible(), false);
   assert.ok(await page.locator('#risk-chart').evaluate(canvas => {
     const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
     return pixels.some(value => value > 0);
@@ -78,9 +81,17 @@ async function checkChartAndKeyboard(page) {
   await page.getByLabel(/target false-positive rate.*percent/i).waitFor();
   await page.getByLabel(/alternative A win rate.*percent/i).waitFor();
 
+  const comparison = page.getByRole('table', { name: /^Cumulative probabilities at selected look/ });
+  const caveat = comparison.getByRole('columnheader', { name: /Alternative power/ })
+    .getByText('Rules can have different attained false-positive rates.');
+  const lookWarning = comparison.locator('[data-look-ceiling="naive"]');
+  assert.ok(await caveat.isVisible());
+  assert.equal(await lookWarning.innerText(), 'Above target');
+  assert.match(await page.locator('#chart-summary').textContent(), /Repeated peeking.*above target/i);
   await page.locator('label[for="view-alt"]').click();
   await page.locator('#chart-description').filter({ hasText: /rejection in either direction/i }).waitFor();
-  const comparison = page.getByRole('table', { name: /^Cumulative probabilities at selected look/ });
+  assert.ok(await caveat.isVisible());
+  assert.ok(await lookWarning.isVisible());
   assert.equal(await comparison.locator('[data-look-risk="naive"]').innerText(), '22.73%');
   assert.equal(await comparison.locator('[data-look-power="naive"]').innerText(), '66.96%');
   assert.equal(await comparison.locator('[data-look-cutoff="fixed"]').innerText(), '\u2264 39 or \u2265 61');
@@ -97,6 +108,8 @@ async function checkChartAndKeyboard(page) {
   assert.equal(await comparison.locator('[data-look-power="naive"]').innerText(), '5.08%');
   assert.equal(await comparison.locator('[data-look-power-a="naive"]').innerText(), '4.67%');
   assert.equal(await comparison.locator('[data-look-power-b="naive"]').innerText(), '0.41%');
+  assert.equal(await lookWarning.isVisible(), false);
+  assert.ok(await horizonWarning.isVisible());
   await page.locator('label[for="view-null"]').click();
   const nullOption = page.getByRole('radio', { name: 'Null' });
   assert.ok(await nullOption.isChecked());
@@ -160,7 +173,9 @@ async function checkCsvImport(page, origin) {
 async function checkPrecision(page) {
   await checkDesignInputBounds(page);
   await checkExactAlpha(page);
+  await checkExactCeiling(page);
   await checkDecisionPrecision(page, page.locator('#csv-input'));
+  await checkExactEValue(page);
   await checkAlternativeRounding(page);
 }
 
@@ -478,6 +493,19 @@ async function checkExactAlpha(page) {
     .waitFor({ state: 'attached' });
 }
 
+async function checkExactCeiling(page) {
+  await page.locator('#horizon').fill('9');
+  await page.locator('#stride').fill('1');
+  for (const [target, exceeds] of [['5.4687499999999999', true], ['5.46875', false]]) {
+    await page.locator('#alpha').fill(target);
+    await page.getByRole('button', { name: 'Update audit' }).click();
+    await waitForTarget(page, target);
+    assert.equal(await page.locator('[data-metric="naive"]').innerText(), '5.47%');
+    assert.equal(await page.locator('[data-metric-ceiling="naive"]').isVisible(), exceeds);
+    assert.equal(await page.locator('[data-look-ceiling="naive"]').isVisible(), exceeds);
+  }
+}
+
 async function waitForTarget(page, percent) {
   await page.locator('#export-design').filter({ hasText: `${percent}% target` }).waitFor();
 }
@@ -527,6 +555,24 @@ async function checkDecisionPrecision(page, file) {
   const row = await page.locator('#replay-rows').innerText();
   assert.match(row, /0\.015625/);
   assert.match(row, /Final look only \(A wins \u2264 0 or \u2265 7\)/);
+}
+
+async function checkExactEValue(page) {
+  await page.locator('#alpha').fill('6.25');
+  await page.getByRole('button', { name: 'Update audit' }).click();
+  await waitForTarget(page, '6.25');
+  await page.locator('#csv-input').setInputFiles({
+    name: 'seven-b-wins.csv', mimeType: 'text/csv',
+    buffer: Buffer.from('a,b\n' + '0,1\n'.repeat(7)),
+  });
+  await page.getByText('Loaded: seven-b-wins.csv', { exact: true }).waitFor();
+  assert.match(await page.locator('#crossing-cards [data-policy="anytime"]').innerText(), /Discordance 7 \(data pair 7\)/);
+  assert.equal(await page.locator('#replay-look-7 td').nth(4).innerText(), '16');
+  const csv = await downloadReplay(page);
+  const [header, ...rows] = csv.toString('utf8').trimEnd().split('\n').map(row => row.split(','));
+  const anytime = rows.find(row => row[header.indexOf('policy')] === 'anytime');
+  assert.equal(anytime[header.indexOf('e_value')], '16');
+  assert.equal(anytime[header.indexOf('first_crossing')], 'true');
 }
 
 async function checkAlternativeRounding(page) {

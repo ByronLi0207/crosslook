@@ -10,6 +10,7 @@ const assets = new Map([
   ['index.html', 'text/html; charset=utf-8'],
   ['styles.css', 'text/css; charset=utf-8'],
   ['app.mjs', 'text/javascript; charset=utf-8'],
+  ['analysis-state.mjs', 'text/javascript; charset=utf-8'],
   ['chart.mjs', 'text/javascript; charset=utf-8'],
   ['audit-worker.mjs', 'text/javascript; charset=utf-8'],
   ['engine.mjs', 'text/javascript; charset=utf-8'],
