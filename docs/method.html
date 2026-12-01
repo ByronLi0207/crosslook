@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Statistical methods and assumptions for the Crosslook paired binary audit.">
+  <title>Crosslook | Calculation details</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#method">Skip to calculation details</a>
+  <header class="masthead">
+    <div class="shell masthead-inner">
+      <a class="wordmark" href="./" aria-label="Crosslook home">
+        <span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>
+        Crosslook
+      </a>
+      <nav aria-label="Main navigation"><a href="./">Back to the audit</a></nav>
+    </div>
+  </header>
+  <main class="shell" id="method" tabindex="-1">
+    <section class="intro" aria-labelledby="title">
+      <h1 id="title">Calculation details</h1>
+      <div class="intro-copy">
+        <p>How Crosslook turns ordered paired binary outcomes into first-crossing probabilities.</p>
+      </div>
+    </section>
+
+    <section class="section method-text" aria-labelledby="model">
+      <h2 id="model">The experiment clock</h2>
+      <p>Each pair contains one binary outcome from A and one from B. When they differ, the system with outcome 1 wins. Let <var>n</var> be the number of discordances and <var>k</var> the number won by A. Concordances advance the row count without changing <var>n</var> or <var>k</var>. A stride of <var>d</var> looks at multiples of <var>d</var>, with a mandatory final look at the horizon <var>H</var>.</p>
+      <p>Under the null, a discordance is equally likely to favor A or B conditional on the past. When considering pair-level stopping, this fairness must also hold given that the current pair is discordant. For alternative power, signs are independent with the same A-win probability <var>q</var> among discordances. The model starts with a prespecified ordering of pairs and treats the horizon as a count of discordances. It gives no forecast for how many total pairs are needed to reach <var>H</var>.</p>
+    </section>
+
+    <section class="section method-text" aria-labelledby="rules">
+      <h2 id="rules">Four rejection rules</h2>
+      <p><strong>Final look only.</strong> Reject at <var>H</var> if the two-sided exact McNemar p-value is at most &alpha;. At state (<var>n</var>, <var>k</var>), it is twice the fair binomial lower tail through <code>min(k, n - k)</code>, capped at 1. The test can fall short of the target rate because the counts are discrete.</p>
+      <p><strong>Repeated peeking.</strong> Apply the same ordinary p-value cutoff at every scheduled look and stop at the first rejection. Each p-value uses a fixed-look threshold. The overall error probability can exceed &alpha;.</p>
+      <p><strong>Alpha spending.</strong> At look <var>n</var>, cap cumulative null rejection probability at <code>alpha * n / H</code>. Add symmetric pairs of tail states starting from the most extreme and stop before the next shell would exceed the budget. Charge only paths that reach the shell without past rejection. Unused budget stays available at later looks. The design spends at most &alpha; on its stated schedule and uses deterministic, nonrandomized cutoffs.</p>
+      <p><strong>Anytime-valid.</strong> Mix the likelihood ratio for Bernoulli alternative <var>q</var> uniformly over the interval [0, 1]. The integral gives an e-value of <code>2^n / ((n + 1) * choose(n, k))</code>, where <code>choose(n, k)</code> is the binomial coefficient. Its path starts at 1 and is a nonnegative martingale under conditional sign fairness. Ville's inequality bounds the chance of ever reaching <code>1 / alpha</code> by &alpha;. The audit reports crossings only on its selected looks so all sequential rules share the same schedule.</p>
+    </section>
+
+    <section class="section method-text" aria-labelledby="calculator">
+      <h2 id="calculator">Counting the first crossing</h2>
+      <p>Begin with all mass at (0, 0). For each discordance, move surviving mass from (<var>n</var>, <var>k</var>) to (<var>n</var> + 1, <var>k</var> + 1) with probability <var>q</var> and to (<var>n</var> + 1, <var>k</var>) with probability 1 &minus; <var>q</var>. At a scheduled look, remove the mass in rejecting states. The mass removed at that look is its first-crossing probability. Summing the disjoint first-crossing probabilities gives the cumulative risk.</p>
+      <p>For the fair-coin null, the engine counts paths with arbitrary-precision integers and compares rejection cutoffs using integer arithmetic, including ties. Reported null probabilities are rounded to binary64 for display and export. Alternative probabilities use the same finite-state propagation with binary64 weights. A sufficiently tiny alternative probability can round to zero. The audit uses O(<var>H</var><sup>2</sup>) time and O(<var>H</var>) working memory, plus the returned rows. It uses zero simulations.</p>
+    </section>
+
+    <section class="section method-text" aria-labelledby="scope">
+      <h2 id="scope">Scope and references</h2>
+      <p>Use the same case, person, or appropriately matched experimental unit for both outcomes. Independent-arm experiments, clustered units with dependent signs, nonbinary outcomes, and multiple endpoints require their own designs. The tool does not adjust for changing the design after viewing results. The e-process is symmetric, and the chosen power-scenario rate does not tune its mixture.</p>
+      <p>The bundled replay is an intentionally constructed example. To audit your own sequence, supply a two-column CSV with header <code>a,b</code> and outcomes 0 or 1. The browser reads the file locally and does not retain it after the page closes.</p>
+      <p><a href="https://doi.org/10.1186/1471-2288-13-91">Fagerland, Lydersen and Laake (2013), exact conditional McNemar test and a worked example</a></p>
+      <p><a href="https://arxiv.org/abs/2210.01948">Ramdas, Gr&uuml;nwald, Vovk and Shafer (2023), e-processes and Ville's inequality</a></p>
+      <p><a href="https://keaven.github.io/gsDesign/reference/gsBinomialExact.html">gsDesign, exact binomial group-sequential operating characteristics</a></p>
+      <p><a href="./">Return to the audit</a></p>
+    </section>
+  </main>
+</body>
+</html>
