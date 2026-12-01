@@ -1,4 +1,4 @@
-import { audit, auditCsv, DEFAULT_CONFIG, demoPairs, MAX_PAIRS, parsePairsCsv, replay } from './engine.mjs';
+import { audit, auditCsv, DEFAULT_CONFIG, demoPairs, MAX_PAIRS, replay, scaleDecimal } from './engine.mjs';
 
 const policyLabels = {
   naive: 'Repeated peeking',
@@ -34,17 +34,21 @@ const slider = byId('look-slider');
 const chart = byId('risk-chart');
 const context = chart.getContext('2d');
 const fileInput = byId('csv-input');
-const legend = byId('chart-legend');
+const legendRows = byId('chart-legend-rows');
+const legendCells = {};
+const analysisButtons = [designForm.querySelector('button[type="submit"]'), byId('select-csv'), byId('demo-button')];
 
 let currentAudit;
 let currentReplay;
 let selectedIndex = 0;
 let scenario = 'null';
 let plot;
-let pairs = demoPairs();
+let activeCsv = null;
 let source = 'Synthetic example';
 let pageIndex = 0;
-let fileRequest = 0;
+let analysisPending = false;
+let worker;
+let analysisId = 0;
 
 function element(tag, content, className) {
   const node = document.createElement(tag);
@@ -73,14 +77,20 @@ function formatStatistic(value) {
 
 function createLegend() {
   for (const key of policyKeys) {
-    const item = element('li');
-    item.dataset.policy = key;
+    const row = element('tr');
+    row.dataset.policy = key;
+    const heading = element('th');
+    heading.scope = 'row';
     const line = element('span', '', 'legend-line');
     line.setAttribute('aria-hidden', 'true');
-    const value = element('strong', '');
-    value.dataset.legendValue = key;
-    item.append(line, element('span', policyLabels[key], 'legend-label'), value);
-    legend.append(item);
+    heading.append(line, element('span', policyLabels[key]));
+    const risk = element('td');
+    risk.dataset.lookRisk = key;
+    const power = element('td');
+    power.dataset.lookPower = key;
+    legendCells[key] = { risk, power };
+    row.append(heading, risk, power);
+    legendRows.append(row);
   }
 }
 
@@ -90,9 +100,15 @@ function selectedProbability(key) {
 }
 
 function describeScenario() {
+  const { alpha, alternative } = currentAudit.config;
   byId('chart-description').textContent = scenario === 'null'
-    ? 'Cumulative false-positive risk when A and B are equally likely to win.'
-    : `Cumulative rejection probability when A wins ${formatAppliedPercent(currentAudit.config.alternative)} of discordant pairs. Power is computed in binary64. The rules attain different false-positive rates.`;
+    ? `Cumulative false-positive risk when A and B are equally likely to win. The target is ${formatAppliedPercent(alpha)}.`
+    : `Cumulative rejection probability when A wins ${formatAppliedPercent(alternative)} of discordant pairs. Compare each rule's power with its attained null risk below.`;
+  for (const [key, { risk, power }] of Object.entries(legendCells)) {
+    const [active, inactive] = scenario === 'null' ? [risk, power] : [power, risk];
+    active.dataset.legendValue = key;
+    delete inactive.dataset.legendValue;
+  }
 }
 
 function updateInspection(index) {
@@ -101,11 +117,14 @@ function updateInspection(index) {
   slider.value = String(index);
   slider.setAttribute('aria-valuetext', `${number.format(look)} discordant pairs`);
   byId('look-number').textContent = number.format(look);
+  byId('selected-look-caption').textContent = `Cumulative probabilities at selected look (${number.format(look)} discordant pairs)`;
   const readout = [];
   for (const key of policyKeys) {
-    const value = probability(selectedProbability(key));
-    legend.querySelector(`[data-legend-value="${key}"]`).textContent = value;
-    readout.push(`${policyLabels[key]} ${value}`);
+    const { nullCumulative, altCumulative } = currentAudit.policies[key].rows[index];
+    const { risk, power } = legendCells[key];
+    risk.textContent = probability(nullCumulative);
+    power.textContent = probability(altCumulative);
+    readout.push(`${policyLabels[key]} ${scenario === 'null' ? risk.textContent : power.textContent}`);
   }
   byId('chart-summary').textContent = `Through ${number.format(look)} discordant pairs under the ${scenario === 'null' ? 'null' : 'alternative'}, ${readout.join(', ')}.`;
   drawChart();
@@ -114,7 +133,7 @@ function updateInspection(index) {
 function yAxis() {
   const values = Object.values(currentAudit.policies);
   const max = scenario === 'null'
-    ? Math.max(currentAudit.config.alpha, ...values.map((policy) => policy.nullRisk))
+    ? Math.max(Number(currentAudit.config.alpha), ...values.map((policy) => policy.nullRisk))
     : Math.max(0.05, ...values.map((policy) => policy.power));
   const steps = [0.01, 0.02, 0.025, 0.05, 0.1, 0.2, 0.25];
   const step = steps.find((value) => value >= max / 5) ?? steps.at(-1);
@@ -177,7 +196,7 @@ function drawChart() {
   context.fillText('Discordant pairs', (left + right) / 2, height - 7);
 
   if (scenario === 'null') {
-    const targetY = y(alpha);
+    const targetY = y(Number(alpha));
     context.strokeStyle = '#8e7751';
     context.setLineDash([3, 4]);
     context.beginPath();
@@ -185,13 +204,14 @@ function drawChart() {
     context.lineTo(right, targetY);
     context.stroke();
     context.setLineDash([]);
-    const label = `${formatAppliedPercent(alpha)} target`;
-    const labelWidth = context.measureText(label).width;
+    const exactLabel = `${formatAppliedPercent(alpha)} target`;
+    const label = context.measureText(exactLabel).width <= right - left - 14 ? exactLabel : 'Target';
+    const labelY = targetY - ceiling >= 17 ? targetY - 10 : targetY + 10;
     context.fillStyle = '#fffef9';
-    context.fillRect(left + 5, targetY - 17, labelWidth + 5, 14);
+    context.fillRect(left + 5, labelY - 7, context.measureText(label).width + 5, 14);
     context.fillStyle = '#775d36';
     context.textAlign = 'left';
-    context.fillText(label, left + 7, targetY - 10);
+    context.fillText(label, left + 7, labelY);
   }
 
   context.lineJoin = 'round';
@@ -248,7 +268,13 @@ function showAudit(result) {
 
 function describeDesign() {
   const result = currentAudit;
-  const edited = Object.entries(designFromInputs()).some(([key, value]) => value !== result.config[key]);
+  let edited = true;
+  try {
+    edited = Object.entries(designFromInputs()).some(([key, value]) =>
+      value !== (key === 'alpha' ? scaleDecimal(result.config.alpha) : result.config[key]));
+  } catch {
+    // An incomplete draft still differs from the applied design.
+  }
   const count = number.format(result.looks.length);
   const unit = result.looks.length === 1 ? 'look' : 'looks';
   const summary = byId('design-summary');
@@ -259,13 +285,13 @@ function describeDesign() {
 }
 
 function crossingDescription(crossing, reachedHorizon, finalOnly) {
-  if (crossing) return `Look ${number.format(crossing.n)} (pair ${number.format(crossing.pairIndex)})`;
+  if (crossing) return `Discordance ${number.format(crossing.n)} (pair ${number.format(crossing.pairIndex)})`;
   if (finalOnly && !reachedHorizon) return 'Final look not reached';
   return 'No rejection at observed looks';
 }
 
-function showReplay() {
-  currentReplay = replay(pairs, currentAudit);
+function showReplay(observed) {
+  currentReplay = observed;
   pageIndex = 0;
   const { pairCount, concordant, discordant, aWins, bWins, monitored, monitoredAWins, monitoredBWins, firstCrossings, rows } = currentReplay;
   const horizon = currentAudit.config.horizon;
@@ -285,6 +311,8 @@ function showReplay() {
     ? ` Through the planned horizon: ${number.format(monitoredAWins)} A wins and ${number.format(monitoredBWins)} B wins.`
     : '';
   byId('replay-schedule').textContent = `${number.format(rows.length)} of ${number.format(currentAudit.looks.length)} scheduled ${lookLabel} observed. ${horizonNote}${monitoredSplit}`;
+  const rejectionCount = Object.values(firstCrossings).filter(Boolean).length;
+  byId('replay-summary').textContent = `Replay of ${source} observed ${number.format(monitored)} of ${number.format(horizon)} planned discordant pairs and ${number.format(rows.length)} of ${number.format(currentAudit.looks.length)} scheduled looks. ${rejectionCount} of ${policyKeys.length} rules rejected.`;
 
   byId('crossing-cards').replaceChildren(...policyKeys.map((key) => {
     const card = element('article', '', 'crossing-card');
@@ -334,25 +362,25 @@ function showReplayPage() {
 function syncForm(config) {
   byId('horizon').value = String(config.horizon);
   byId('stride').value = String(config.stride);
-  byId('alpha').value = String(scaleDecimal(String(config.alpha), 2));
-  byId('alternative').value = String(scaleDecimal(String(config.alternative), 2));
-}
-
-function scaleDecimal(value, power) {
-  const [coefficient, exponent = '0'] = value.split(/[eE]/);
-  return Number(`${coefficient}e${Number(exponent) + power}`);
+  byId('alpha').value = scaleDecimal(config.alpha, 2);
+  byId('alternative').value = scaleDecimal(config.alternative, 2);
 }
 
 function formatAppliedPercent(value) {
-  return `${scaleDecimal(String(value), 2)}%`;
+  return `${scaleDecimal(value, 2)}%`;
 }
 
 function designFromInputs() {
+  const alpha = scaleDecimal(byId('alpha').value.trim(), -2);
+  // Normalized positive fractions with the same "0." prefix sort by decimal value.
+  if (!alpha.startsWith('0.') || alpha < '0.01' || alpha > '0.2') {
+    throw new RangeError('The false-positive target must be from 1 to 20 percent.');
+  }
   return {
     horizon: byId('horizon').valueAsNumber,
     stride: byId('stride').valueAsNumber,
-    alpha: scaleDecimal(byId('alpha').value, -2),
-    alternative: scaleDecimal(byId('alternative').value, -2),
+    alpha,
+    alternative: Number(scaleDecimal(byId('alternative').value, -2)),
   };
 }
 
@@ -360,45 +388,71 @@ function runDesign(event) {
   event.preventDefault();
   showError('design-error', null);
   try {
-    const result = audit(designFromInputs());
-    showAudit(result);
-    showReplay();
+    updateAnalysis('design', designFromInputs(), activeCsv, source);
   } catch (error) {
     showError('design-error', error);
   }
 }
 
-async function readFile() {
-  const file = fileInput.files[0];
-  if (!file) return;
+function requestAnalysis(config, csv) {
+  if (!worker) {
+    worker = new Worker(new URL('./audit-worker.mjs', import.meta.url), { type: 'module' });
+  }
+  const id = ++analysisId;
+  return new Promise((resolve, reject) => {
+    worker.onmessage = ({ data }) => {
+      if (data.id !== id) return;
+      if (data.error) reject(new Error(data.error));
+      else resolve(data);
+    };
+    worker.onerror = (event) => {
+      event.preventDefault();
+      worker.terminate();
+      worker = undefined;
+      reject(new Error('Could not start the audit worker. Reload the page and try again.'));
+    };
+    worker.postMessage({ id, config, csv });
+  });
+}
 
-  const request = ++fileRequest;
-  showError('replay-error', null);
+function setAnalysisPending(scope, pending) {
+  analysisPending = pending;
+  for (const button of analysisButtons) button.disabled = pending;
+  const status = byId(`${scope}-progress`);
+  status.textContent = pending ? (scope === 'design' ? 'Calculating audit…' : 'Calculating replay…') : '';
+}
+
+async function updateAnalysis(scope, config, input, nextSource) {
+  if (analysisPending) return;
+  const errorId = `${scope}-error`;
+  showError(errorId, null);
+  setAnalysisPending(scope, true);
   try {
-    if (file.size > MAX_CSV_BYTES) {
+    if (input instanceof File && input.size > MAX_CSV_BYTES) {
       throw new RangeError('The CSV exceeds 4 MiB. Save only the a,b outcome columns or use a shorter sequence.');
     }
-    const content = await file.text();
-    if (request !== fileRequest) return;
-
-    const parsed = parsePairsCsv(content);
-    pairs = parsed;
-    source = file.name;
-    showReplay();
+    const csv = input instanceof File ? await input.text() : input;
+    const { audit: result, observed } = await requestAnalysis(config, csv);
+    activeCsv = csv;
+    source = nextSource;
+    if (scope === 'design') showAudit(result);
+    showReplay(observed);
   } catch (error) {
-    if (request !== fileRequest) return;
-    fileInput.value = '';
-    showError('replay-error', error);
+    if (scope === 'replay') fileInput.value = '';
+    showError(errorId, error);
+  } finally {
+    setAnalysisPending(scope, false);
   }
 }
 
+function readFile() {
+  const file = fileInput.files[0];
+  if (file) updateAnalysis('replay', currentAudit.config, file, file.name);
+}
+
 function loadDemo() {
-  fileRequest += 1;
   fileInput.value = '';
-  showError('replay-error', null);
-  pairs = demoPairs();
-  source = 'Synthetic example';
-  showReplay();
+  updateAnalysis('replay', currentAudit.config, null, 'Synthetic example');
 }
 
 function downloadAudit() {
@@ -426,7 +480,7 @@ createLegend();
 syncForm(DEFAULT_CONFIG);
 byId('csv-help').append(` Up to ${number.format(MAX_PAIRS)} pairs and 4 MiB.`);
 showAudit(audit(DEFAULT_CONFIG));
-showReplay();
+showReplay(replay(demoPairs(), currentAudit));
 
 designForm.addEventListener('submit', runDesign);
 designForm.addEventListener('input', () => {

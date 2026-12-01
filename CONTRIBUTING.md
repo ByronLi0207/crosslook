@@ -26,7 +26,7 @@ the expected behavior.
 ## Browser smoke check
 
 Install the development tools and the Chromium headless shell to run the
-same browser checks as CI.
+Chromium checks from CI.
 
 ```sh
 npm ci
@@ -35,7 +35,16 @@ npm run test:browser
 ```
 
 With Chrome already installed, set `CROSSLOOK_BROWSER_CHANNEL=chrome` when
-running the smoke check. The script starts a temporary loopback server.
+running the smoke check. To run the Firefox and WebKit jobs locally:
+
+```sh
+npm exec -- playwright install firefox webkit
+CROSSLOOK_BROWSER=firefox npm run test:browser
+CROSSLOOK_BROWSER=webkit npm run test:browser
+```
+
+The script starts a temporary loopback server. On Linux, the CI jobs add
+`--with-deps` to install the browser system dependencies in the runner.
 
 ## Release checks
 

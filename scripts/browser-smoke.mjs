@@ -2,9 +2,14 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright';
+import { chromium, firefox, webkit } from 'playwright';
 
 const script = name => fileURLToPath(new URL('./' + name, import.meta.url));
+const browsers = new Map(Object.entries({ chromium, firefox, webkit }));
+const browserName = process.env.CROSSLOOK_BROWSER || 'chromium';
+const browserType = browsers.get(browserName);
+assert.ok(browserType, 'CROSSLOOK_BROWSER must be chromium, firefox, or webkit.');
+
 const child = spawn(process.execPath, [script('serve.mjs')], {
   env: { ...process.env, PORT: '0' },
   stdio: ['ignore', 'pipe', 'inherit'],
@@ -47,16 +52,22 @@ async function runSmoke(page, origin) {
 
   const landing = await page.goto(new URL('crosslook/', origin).href);
   assert.equal(landing.status(), 200);
+  await page.locator('[data-metric="naive"]').filter({ hasText: '22.73%' }).waitFor();
   assert.equal(await page.locator('[data-metric="naive"]').innerText(), '22.73%');
   assert.equal(await page.locator('[data-metric="fixed"]').innerText(), '3.52%');
   assert.ok(await page.locator('#risk-chart').evaluate(canvas => {
     const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
     return pixels.some(value => value > 0);
   }), 'The chart canvas must be painted.');
-  assert.match(await page.locator('#crossing-cards [data-policy="naive"]').innerText(), /Look 6 \(pair 8\)/);
+  assert.match(await page.locator('#crossing-cards [data-policy="naive"]').innerText(), /Discordance 6 \(pair 8\)/);
+  await page.getByLabel(/target false-positive rate.*percent/i).waitFor();
+  await page.getByLabel(/alternative A win rate.*percent/i).waitFor();
 
   await page.locator('label[for="view-alt"]').click();
   assert.equal(await page.locator('[data-legend-value="naive"]').innerText(), '66.96%');
+  const comparison = page.getByRole('table', { name: /^Cumulative probabilities at selected look/ });
+  assert.equal(await comparison.locator('[data-look-risk="naive"]').innerText(), '22.73%');
+  assert.equal(await comparison.locator('[data-look-power="naive"]').innerText(), '66.96%');
   const slider = page.getByRole('slider', { name: 'Inspect look' });
   await slider.press('ArrowLeft');
   assert.equal(await slider.getAttribute('aria-valuetext'), '99 discordant pairs');
@@ -64,6 +75,7 @@ async function runSmoke(page, origin) {
   assert.ok(await page.getByRole('radio', { name: 'Null' }).isChecked());
 
   const file = page.locator('#csv-input');
+  const workerStarted = page.waitForEvent('worker');
   const [chooser] = await Promise.all([
     page.waitForEvent('filechooser'),
     page.getByRole('button', { name: 'Choose CSV file' }).click(),
@@ -73,7 +85,10 @@ async function runSmoke(page, origin) {
     buffer: Buffer.from('a,b\n1,1\n' + '1,0\n'.repeat(6)),
   });
   await page.getByText('Loaded: early.csv', { exact: true }).waitFor();
+  const worker = await workerStarted;
+  assert.equal(worker.url(), new URL('crosslook/audit-worker.mjs', origin).href);
   assert.match(await page.locator('#replay-schedule').innerText(), /6 of 100/);
+  assert.match(await page.locator('#replay-summary').innerText(), /6 of 100/);
   assert.match(await page.locator('#crossing-cards [data-policy="fixed"]').innerText(), /Final look not reached/);
   await file.setInputFiles({
     name: 'invalid.csv', mimeType: 'text/csv',
@@ -82,6 +97,56 @@ async function runSmoke(page, origin) {
   await page.getByText('Line 3: expected two binary values (0 or 1).', { exact: true }).waitFor();
   assert.match(await page.locator('#source-label').innerText(), /early\.csv/);
 
+  const csv = await downloadDesign(page);
+  const cliAudit = execFileSync(process.execPath, [script('demo.mjs'), '--csv']);
+  assert.deepEqual(csv, cliAudit, 'Browser export must match CLI bytes after importing pairs.');
+
+  await page.getByRole('button', { name: 'Load synthetic example' }).click();
+  await page.getByText('Loaded: Synthetic example', { exact: true }).waitFor();
+  assert.equal(await page.locator('#replay-error').isVisible(), false);
+
+  await checkExactAlpha(page);
+  await checkDecisionPrecision(page, file);
+  if (browserName === 'chromium') await checkMaximumReplay(page, file);
+
+  await page.setViewportSize({ width: 360, height: 780 });
+  await checkTargetAnnotation(page);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+    'The page must fit a 360 px viewport.');
+  await page.getByRole('link', { name: 'Calculation details' }).click();
+  assert.match(page.url(), /\/crosslook\/method\.html$/);
+  await page.getByRole('heading', { name: 'Four rejection rules' }).waitFor();
+  assert.deepEqual(issues, []);
+}
+
+async function checkExactAlpha(page) {
+  await page.locator('#horizon').fill('5');
+  await page.locator('#stride').fill('5');
+  const examples = [
+    ['6.2499999999999999', '0.062499999999999999', 0],
+    ['6.25', '0.0625', 0.0625],
+    ['6.2500000000000001', '0.062500000000000001', 0.0625],
+  ];
+
+  for (const [percent, exactAlpha, risk] of examples) {
+    await page.locator('#alpha').fill(percent);
+    await page.getByRole('button', { name: 'Update audit' }).click();
+    await waitForTarget(page, percent);
+    assert.equal(await page.locator('[data-metric="fixed"]').innerText(), risk === 0 ? '0.00%' : '6.25%');
+
+    const csv = await downloadDesign(page);
+    const [header, fixed] = csv.toString('utf8').trimEnd().split('\n').map(row => row.split(','));
+    const fields = Object.fromEntries(header.map((field, i) => [field, fixed[i]]));
+    assert.equal(fields.alpha, exactAlpha, 'The CSV must preserve the entered alpha as a fraction.');
+    assert.equal(Number(fields.null_cumulative), risk);
+  }
+}
+
+async function waitForTarget(page, percent) {
+  await page.locator('#export-design').filter({ hasText: `${percent}% target` }).waitFor();
+}
+
+async function downloadDesign(page) {
   const [download] = await Promise.all([
     page.waitForEvent('download'),
     page.getByRole('button', { name: 'Download audit CSV' }).click(),
@@ -89,22 +154,7 @@ async function runSmoke(page, origin) {
   assert.equal(download.suggestedFilename(), 'crosslook-audit.csv');
   const chunks = [];
   for await (const chunk of await download.createReadStream()) chunks.push(chunk);
-  const cliAudit = execFileSync(process.execPath, [script('demo.mjs'), '--csv']);
-  assert.deepEqual(Buffer.concat(chunks), cliAudit, 'Browser export must match CLI bytes after importing pairs.');
-
-  await page.getByRole('button', { name: 'Load synthetic example' }).click();
-  await page.getByText('Loaded: Synthetic example', { exact: true }).waitFor();
-  assert.equal(await page.locator('#replay-error').isVisible(), false);
-
-  await checkDecisionPrecision(page, file);
-
-  await page.setViewportSize({ width: 360, height: 780 });
-  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
-    'The page must fit a 360 px viewport.');
-  await page.getByRole('link', { name: 'Calculation details' }).click();
-  assert.match(page.url(), /\/crosslook\/method\.html$/);
-  await page.getByRole('heading', { name: 'Four rejection rules' }).waitFor();
-  assert.deepEqual(issues, []);
+  return Buffer.concat(chunks);
 }
 
 async function checkDecisionPrecision(page, file) {
@@ -114,6 +164,7 @@ async function checkDecisionPrecision(page, file) {
     await page.locator('#' + id).fill(value);
   }
   await page.getByRole('button', { name: 'Update audit' }).click();
+  await waitForTarget(page, '1.5626');
   await page.locator('label[for="view-alt"]').click();
   assert.match(await page.locator('#chart-description').innerText(), /99\.999%/);
   assert.match(await page.locator('#export-design').innerText(), /1\.5626%/);
@@ -124,21 +175,77 @@ async function checkDecisionPrecision(page, file) {
   });
   await page.getByText('Loaded: seven-a-wins.csv', { exact: true }).waitFor();
   assert.match(await page.locator('#replay-schedule').innerText(), /7 A wins and 0 B wins/);
-  assert.match(await page.locator('#crossing-cards [data-policy="fixed"]').innerText(), /Look 7 \(pair 7\)/);
+  assert.match(await page.locator('#crossing-cards [data-policy="fixed"]').innerText(), /Discordance 7 \(pair 7\)/);
   await page.getByText('Scheduled look details').click();
+  await page.getByRole('columnheader', { name: 'Discordant pairs', exact: true }).waitFor();
   const row = await page.locator('#replay-rows').innerText();
   assert.match(row, /0\.015625/);
   assert.match(row, /Final look only \(A wins \u2264 0 or \u2265 7\)/);
 }
 
+async function checkTargetAnnotation(page) {
+  const canvas = page.locator('#risk-chart');
+  await canvas.evaluate(node => {
+    const context = node.getContext('2d');
+    const fillText = context.fillText;
+    context.fillText = function (label, x, y, ...options) {
+      if (label === '19.99% target') {
+        const glyphs = this.measureText(label);
+        node.dataset.targetBounds = JSON.stringify({
+          left: x - glyphs.actualBoundingBoxLeft,
+          right: x + glyphs.actualBoundingBoxRight,
+          top: y - glyphs.actualBoundingBoxAscent,
+          bottom: y + glyphs.actualBoundingBoxDescent,
+          width: node.clientWidth,
+          height: node.clientHeight,
+        });
+      }
+      return fillText.call(this, label, x, y, ...options);
+    };
+  });
+  for (const [id, value] of [['horizon', '1'], ['stride', '1'], ['alpha', '19.99']]) {
+    await page.locator('#' + id).fill(value);
+  }
+  await page.getByRole('button', { name: 'Update audit' }).click();
+  await waitForTarget(page, '19.99');
+  assert.equal(await page.locator('[data-look-risk="naive"]').innerText(), '0.00%');
+  assert.equal(await page.locator('[data-look-power="naive"]').innerText(), '0.00%');
+  await page.locator('label[for="view-null"]').click();
+
+  await page.locator('#risk-chart[data-target-bounds]').waitFor();
+  const bounds = await canvas.getAttribute('data-target-bounds');
+  assert.ok(bounds, 'The chart must draw the applied target annotation.');
+  const { left, right, top, bottom, width, height } = JSON.parse(bounds);
+  assert.ok(left >= 0 && right <= width && top >= 0 && bottom <= height,
+    `Target annotation is clipped inside the canvas: ${bounds}`);
+}
+
+async function checkMaximumReplay(page, file) {
+  for (const [id, value] of [['horizon', '1000'], ['stride', '1'], ['alpha', '5']]) {
+    await page.locator('#' + id).fill(value);
+  }
+  await page.getByRole('button', { name: 'Update audit' }).click();
+  await waitForTarget(page, '5');
+  await file.setInputFiles({
+    name: 'maximum.csv', mimeType: 'text/csv',
+    buffer: Buffer.from('a,b\n' + '1,0\n0,1\n'.repeat(50000)),
+  });
+  await page.getByText('Loaded: maximum.csv', { exact: true }).waitFor();
+  assert.match(await page.locator('#pair-counts').innerText(), /100,000/);
+  assert.match(await page.locator('#replay-schedule').innerText(), /1,000 of 1,000 scheduled looks/);
+  assert.match(await page.locator('#replay-schedule').innerText(), /500 A wins and 500 B wins/);
+}
+
 let browser;
 try {
   const origin = await waitForServer();
-  browser = await chromium.launch({ channel: process.env.CROSSLOOK_BROWSER_CHANNEL || undefined });
+  const channel = browserName === 'chromium' ? process.env.CROSSLOOK_BROWSER_CHANNEL || undefined : undefined;
+  browser = await browserType.launch({ channel });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1030 } });
   page.setDefaultTimeout(5000);
   await runSmoke(page, origin);
-  console.log('Browser smoke passed: Pages subpath, canvas, keyboard, CSV replay and recovery, export parity, decision precision, and mobile layout.');
+  console.log(`Browser smoke passed (${browserName}): Pages subpath, chart, keyboard, worker replay and recovery, export parity, exact alpha, accessible readouts, and mobile layout.`);
+  if (browserName === 'chromium') console.log('Maximum replay passed: 100,000 pairs and 1,000 scheduled looks.');
 } finally {
   try {
     await browser?.close();

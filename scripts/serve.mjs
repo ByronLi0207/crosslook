@@ -10,8 +10,10 @@ const assets = new Map([
   ['index.html', 'text/html; charset=utf-8'],
   ['styles.css', 'text/css; charset=utf-8'],
   ['app.mjs', 'text/javascript; charset=utf-8'],
+  ['audit-worker.mjs', 'text/javascript; charset=utf-8'],
   ['engine.mjs', 'text/javascript; charset=utf-8'],
   ['method.html', 'text/html; charset=utf-8'],
+  ['example-pairs.csv', 'text/csv; charset=utf-8'],
 ]);
 
 function reply(response, status, body, contentType = 'text/plain; charset=utf-8') {
@@ -46,6 +48,14 @@ const server = createServer(async (request, response) => {
   } catch {
     reply(response, 500, 'Could not read a site asset.');
   }
+});
+
+server.on('error', error => {
+  const message = error.code === 'EADDRINUSE'
+    ? `Port ${port} is already in use. Run PORT=0 npm start to choose an available port.`
+    : `Cannot start the preview (${error.code ?? 'unknown error'}).`;
+  console.error(message);
+  process.exitCode = 1;
 });
 
 server.listen(port, '127.0.0.1', () => {

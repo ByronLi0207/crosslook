@@ -68,7 +68,17 @@
           <output id="look-number" for="look-slider">&mdash;</output>
         </div>
         <p id="chart-summary" class="sr-only" aria-live="polite" aria-atomic="true"></p>
-        <ul id="chart-legend" class="chart-legend" aria-label="Probabilities through the selected look"></ul>
+        <table id="chart-legend" class="chart-legend">
+          <caption id="selected-look-caption">Cumulative probabilities at selected look</caption>
+          <thead>
+            <tr>
+              <th scope="col">Rule</th>
+              <th scope="col">Null risk</th>
+              <th scope="col">Alternative power</th>
+            </tr>
+          </thead>
+          <tbody id="chart-legend-rows"></tbody>
+        </table>
       </article>
 
       <aside class="design-card" aria-labelledby="design-title">
@@ -78,18 +88,19 @@
           <input id="horizon" name="horizon" type="number" required min="1" max="1000" step="1" inputmode="numeric" value="100">
           <label for="stride">Look every <small>discordant pairs</small></label>
           <input id="stride" name="stride" type="number" required min="1" max="1000" step="1" inputmode="numeric" value="1">
-          <label for="alpha">Target false-positive rate</label>
+          <label for="alpha">Target false-positive rate<span class="sr-only"> (percent)</span></label>
           <div class="input-unit">
-            <input id="alpha" name="alpha" type="number" required min="1" max="20" step="any" inputmode="decimal" value="5">
+            <input id="alpha" name="alpha" type="text" required inputmode="decimal" value="5">
             <span aria-hidden="true">%</span>
           </div>
-          <label for="alternative">Alternative A win rate <small>among discordances</small></label>
+          <label for="alternative">Alternative A win rate<span class="sr-only"> (percent)</span> <small>among discordances</small></label>
           <div class="input-unit">
             <input id="alternative" name="alternative" type="number" required min="0" max="100" step="any" inputmode="decimal" value="60">
             <span aria-hidden="true">%</span>
           </div>
           <button class="button primary" type="submit">Update audit <span aria-hidden="true">&rarr;</span></button>
           <p class="design-note">Choose these settings before viewing outcomes.</p>
+          <p id="design-progress" class="analysis-progress" role="status"></p>
           <p id="design-error" class="error" role="alert" hidden></p>
           <p id="design-summary" class="design-summary" aria-live="polite"></p>
         </form>
@@ -110,13 +121,16 @@
           <div>
             <strong>Open a paired CSV</strong>
             <p id="csv-help">Use columns <code>a,b</code> with 0 or 1 outcomes, one pair per row in observation order.</p>
+            <p class="sample-help"><a href="./example-pairs.csv" download>Download example CSV</a>. On each shared case, 1 means a correct prediction and 0 means an incorrect one.</p>
           </div>
           <button id="select-csv" class="button secondary" type="button" aria-describedby="csv-help">Choose CSV file</button>
           <input id="csv-input" type="file" accept=".csv,text/csv" hidden>
         </div>
         <p class="replay-guidance">Crossings are exploratory when you choose or change the design after seeing the outcomes.</p>
+        <p id="replay-progress" class="analysis-progress" role="status"></p>
         <p id="replay-error" class="error" role="alert" hidden></p>
-        <p id="source-label" class="source-label" aria-live="polite"></p>
+        <p id="source-label" class="source-label"></p>
+        <p id="replay-summary" class="sr-only" role="status"></p>
 
         <h3 class="file-totals-title">Full file totals</h3>
         <dl class="pair-counts" id="pair-counts"></dl>
@@ -130,7 +144,7 @@
             <table>
               <caption class="sr-only">Observed scheduled looks, paired outcomes and first rejections</caption>
               <thead>
-                <tr><th scope="col">Look</th><th scope="col">Original pair</th><th scope="col">A wins</th><th scope="col">p-value</th><th scope="col">E-value</th><th scope="col">First rejection</th></tr>
+                <tr><th scope="col">Discordant pairs</th><th scope="col">Original pair</th><th scope="col">A wins</th><th scope="col">p-value</th><th scope="col">E-value</th><th scope="col">First rejection</th></tr>
               </thead>
               <tbody id="replay-rows"></tbody>
             </table>

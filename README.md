@@ -2,13 +2,13 @@
 
 Crosslook computes how often a paired binary experiment would stop on a false positive under four monitoring rules, and replays ordered pairs in your browser.
 
-[Open the local demo](http://127.0.0.1:4173/crosslook/) after running `npm start`. [Read the method locally](http://127.0.0.1:4173/crosslook/method.html) or see [GitHub Pages setup](#github-pages).
+[Run the demo](#quick-start) · [Use the sample CSV](#work-with-your-own-pairs) · [Deploy on GitHub Pages](#github-pages).
 
 ![Crosslook running its default audit. The cumulative probability of a false positive reaches 22.73% for repeated peeking and 3.52% for the final look only.](assets/crosslook.png)
 
 At a nominal **5%** level, testing after every discordance through 100 discordances rejects **22.73%** of the time under the null. Testing at the final look alone rejects **3.52%** of the time. Crosslook counts first-crossing paths exactly under the null, then rounds probabilities for display. Alternative probabilities use binary64 weights.
 
-Use Crosslook when two systems are scored on the same cases, or when a matched study records two binary outcomes per unit. It shows the cumulative risk of repeated testing, the power each rule attains at its attained false-positive rate, and the first rejection each policy would have recorded on the same observed sequence.
+Use Crosslook when two systems are scored on the same cases, or when a matched study records two binary outcomes per unit. It compares cumulative false-positive risk and power, and shows where each policy first rejects on the same observed sequence.
 
 ## Quick start
 
@@ -18,7 +18,7 @@ The demo is a static site with no remote assets or services. For local use, clon
 npm start
 ```
 
-Open `http://127.0.0.1:4173/`. The default audit and constructed replay load on arrival. Change the horizon, look stride, target error rate, or alternative A-win rate. Select **Alternative** to explore power. Move **Inspect look** to see the cumulative probability through a particular look.
+Open the address printed by the server. Port 4173 is the default. If it is busy, run `PORT=0 npm start` to pick an available port, or set `PORT` to a specific port. The default audit and constructed replay load on arrival. Change the horizon, look stride, target error rate, or alternative A-win rate. Move **Inspect look** to compare cumulative null risk and alternative power through the same scheduled look. [Open the default local preview](http://127.0.0.1:4173/) · [Read the method in the local preview](http://127.0.0.1:4173/method.html).
 
 To run the default numerical example from the repository root:
 
@@ -26,7 +26,7 @@ To run the default numerical example from the repository root:
 npm run demo
 ```
 
-All four rules use a nominal 5% target in this scenario. They attain different false-positive rates, so the power column compares the rules as configured.
+All four rules share a nominal 5% input. Repeated peeking applies it at every look. The rules attain different overall false-positive rates, so the power column compares the rules as configured.
 
 | Policy | False-positive probability | Power at a 60% A-win rate |
 |---|---:|---:|
@@ -37,11 +37,11 @@ All four rules use a nominal 5% target in this scenario. They attain different f
 
 The default synthetic sequence starts with six A wins before balancing out to equal discordant wins at the horizon. Repeated peeking first rejects on discordance 6, corresponding to pair 8. The other rules never reject on this replay.
 
-![The built-in replay shows repeated peeking rejecting at look 6, pair 8. The other rules have no observed rejection.](assets/replay.png)
+![The built-in replay shows repeated peeking rejecting at discordance 6, pair 8. The other rules have no observed rejection.](assets/replay.png)
 
 ## Work with your own pairs
 
-Import a UTF-8 CSV with exactly two columns, `a,b`, in observation order. Use 1 for the target outcome and 0 otherwise.
+Import a UTF-8 CSV with exactly two columns, `a,b`, in observation order. For paired classifier evaluation, enter 1 when that system predicts the case correctly and 0 when it does not. Each row contains the two predictions scored on the same labeled case. [Bundled synthetic CSV](docs/example-pairs.csv).
 
 ```csv
 a,b
@@ -55,13 +55,13 @@ A discordance is a pair where A and B differ. Concordances remain in the origina
 
 The browser reads CSV files in memory. **Download audit CSV** exports the design settings, inclusive A-win cutoffs, first-crossing probability, and cumulative probability under the null and alternative. Imported rows and filenames are absent from the export. Generate the same default audit in a terminal with `npm run --silent demo -- --csv > audit.csv`.
 
-Run a custom design or replay from a terminal. Alpha and the alternative A-win probability are fractions.
+Replay the bundled four-row file from the repository root. Alpha and the alternative A-win probability are fractions.
 
 ```sh
-npm run demo -- --horizon 100 --stride 5 --alpha 0.05 --alternative 0.6 --pairs pairs.csv
+npm run demo -- --horizon 2 --stride 1 --alpha 0.05 --alternative 0.6 --pairs docs/example-pairs.csv
 ```
 
-Run `npm run demo -- --help` for options. Add `--csv` and use `npm run --silent` to write only design rows.
+At horizon 2 and stride 1, the two discordances reach both scheduled looks, including the final look. All four rules report no rejection. Substitute your own file path and choose the plan before viewing the data. Run `npm run demo -- --help` for options. Add `--csv` and use `npm run --silent` to write only design rows.
 
 ## Rules and assumptions
 
@@ -71,20 +71,20 @@ Run `npm run demo -- --help` for options. Add `--csv` and use `npm run --silent`
 
 The null requires the A/B sign of each discordance to be fair conditional on the preceding history. The alternative uses independent signs with a constant A-win probability among discordances. This probability is distinct from the marginal success rate or absolute lift. The tool covers one matched endpoint with two-sided rules, a horizon of up to 1,000 discordances, and up to 100,000 input rows and 4 MiB per browser import. The browser accepts alpha values from 1% through 20%. Design inputs should be fixed before examining data. Independent-arm tests, clustered dependence, unblinded reordering, missing pair outcomes, and multiplicity across endpoints require other methods. [Calculation details](docs/method.html).
 
-The null dynamic program uses arbitrary-precision counts and exact threshold comparisons. Alternative path weights and reported probabilities use binary64. Very small alternative probabilities may round to zero. The only bundled pairs are synthetic. The R fixture includes computed references and one published aggregate example with citation.
+The browser and CLI retain alpha as a decimal rational for exact cutoff comparisons. Audit CSVs preserve that decimal input. The null dynamic program uses arbitrary-precision integer path counts. Alternative path weights and reported probabilities use binary64. Very small alternative probabilities may round to zero. The only bundled pairs are synthetic. The R fixture includes computed references and one published aggregate example with citation.
 
 ## Validation
 
 `npm test` runs an exhaustive short-path check and tests boundaries, replay, CSV, and numerical results. The checked-in base R fixture uses `binom.test`, `pbinom`, `lbeta`, and an independently written survivor convolution for seven configurations. One test reproduces the two-sided exact p-value of 0.0703 (rounded) from Fagerland et al.'s worked example. [Primary paper](https://doi.org/10.1186/1471-2288-13-91).
 
-GitHub Actions runs the test suite, default example, and release scan on Ubuntu for Node 22 and 24. A separate Chromium smoke job verifies the static app and CSV workflow at a Pages-style subpath. Running the app, numerical demo, and Node tests requires zero npm dependencies. R is optional and only needed to regenerate the fixture. See [CONTRIBUTING.md](CONTRIBUTING.md).
+GitHub Actions runs the test suite, default example, and release scan on Ubuntu for Node 22 and 24. Separate Chromium, Firefox, and WebKit smoke jobs verify the static app and CSV workflow at a Pages-style subpath. Running the app, numerical demo, and Node tests requires zero npm dependencies. R is optional and only needed to regenerate the fixture. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Related tools
 
 | Tool | What it covers | Crosslook's scope |
 |---|---|---|
 | [gsDesign](https://keaven.github.io/gsDesign/reference/gsBinomialExact.html) | Exact binomial crossing for supplied boundaries and broader group-sequential design workflows | Preset two-sided rules, a chart, and matched-pair replay. General clinical designs and arbitrary boundaries are outside scope. |
-| [sequential-analysis](https://pypi.org/project/sequential-analysis/) | Python e-processes, paired sequential sign tests, and a wider set of inference methods | A dependency-free browser comparison with exact first-hit probabilities and per-look export for this paired binary model. |
+| [sequential-analysis](https://pypi.org/project/sequential-analysis/) | Python e-processes, paired sequential sign tests, and a wider set of inference methods | A dependency-free browser comparison with exact null path counts and cutoff comparisons, rounded probability outputs, and per-look export for this paired binary model. |
 | [@elastic/statistics](https://www.npmjs.com/package/@elastic/statistics) | Fixed-look exact, mid-p, and asymptotic McNemar tests | Order-preserving replay and optional-stopping audits. Mid-p and asymptotic variants are outside scope. |
 
 ## GitHub Pages
