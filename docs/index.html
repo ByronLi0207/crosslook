@@ -36,6 +36,7 @@
     </section>
 
     <h2 class="metrics-heading" id="metrics-title">False-positive risk under the null</h2>
+    <p class="metrics-scope">Under the null, A and B are equally likely to win given the prior outcomes and a discordance. The horizon counts discordant pairs. Planning for a total case limit also requires a model for concordances.</p>
     <section class="metrics" aria-labelledby="metrics-title" id="metrics">
       <div class="metric" data-policy="naive"><span class="metric-label">Repeated peeking</span><strong data-metric="naive">&mdash;</strong><span class="metric-note">Ordinary p-value at each look</span></div>
       <div class="metric" data-policy="fixed"><span class="metric-label">Final look only</span><strong data-metric="fixed">&mdash;</strong><span class="metric-note">Same p-value, one test</span></div>
@@ -58,6 +59,7 @@
             <label for="view-alt">Alternative</label>
           </fieldset>
         </div>
+        <p id="alternative-weight-notice" class="weight-notice" role="status"></p>
 
         <canvas id="risk-chart" width="780" height="302" role="img" aria-label="Cumulative rejection probability across scheduled looks" aria-describedby="chart-description chart-summary">
           Compare cumulative null risk and alternative power using the inspect-look control and table below.
@@ -84,19 +86,31 @@
 
       <aside class="design-card" aria-labelledby="design-title">
         <h2 id="design-title">Experiment design</h2>
-        <form id="design-form">
-          <label for="horizon">Horizon <small>discordant pairs</small></label>
-          <input id="horizon" name="horizon" type="text" required inputmode="numeric" value="100">
-          <label for="stride">Look every <small>discordant pairs</small></label>
-          <input id="stride" name="stride" type="text" required inputmode="numeric" value="1">
-          <label for="alpha">Target false-positive rate<span class="sr-only"> (percent)</span></label>
+        <form id="design-form" novalidate>
+          <div class="design-label">
+            <label for="horizon">Horizon</label>
+            <small id="horizon-range">1 to 1,000 discordant pairs</small>
+          </div>
+          <input id="horizon" name="horizon" type="text" required inputmode="numeric" value="100" aria-describedby="horizon-range">
+          <div class="design-label">
+            <label for="stride">Look every</label>
+            <small id="stride-range">1 to 1,000 discordant pairs</small>
+          </div>
+          <input id="stride" name="stride" type="text" required inputmode="numeric" value="1" aria-describedby="stride-range">
+          <div class="design-label">
+            <label for="alpha">Target false-positive rate<span class="sr-only"> (percent)</span></label>
+            <small id="alpha-range">1 to 20%</small>
+          </div>
           <div class="input-unit">
-            <input id="alpha" name="alpha" type="text" required inputmode="decimal" value="5">
+            <input id="alpha" name="alpha" type="text" required inputmode="decimal" value="5" aria-describedby="alpha-range">
             <span aria-hidden="true">%</span>
           </div>
-          <label for="alternative">Alternative A win rate<span class="sr-only"> (percent)</span> <small>among discordances</small></label>
+          <div class="design-label">
+            <label for="alternative">Alternative A win rate<span class="sr-only"> (percent)</span></label>
+            <small id="alternative-range">0 to 100% of discordant pairs</small>
+          </div>
           <div class="input-unit">
-            <input id="alternative" name="alternative" type="text" required inputmode="decimal" value="60">
+            <input id="alternative" name="alternative" type="text" required inputmode="decimal" value="60" aria-describedby="alternative-range">
             <span aria-hidden="true">%</span>
           </div>
           <button class="button primary" type="submit">Update audit <span aria-hidden="true">&rarr;</span></button>
@@ -114,7 +128,10 @@
           <h2 id="replay-title">Replay an experiment</h2>
           <p>See where each rule would first reject on the same sequence of matched pairs.</p>
         </div>
-        <button id="demo-button" class="button secondary" type="button">Load synthetic example</button>
+        <div class="replay-actions">
+          <button id="crossing-example-button" class="button secondary" type="button">Load crossing example</button>
+          <button id="demo-button" class="button secondary" type="button">Load synthetic example</button>
+        </div>
       </div>
 
       <div class="replay-card">
@@ -140,12 +157,12 @@
 
         <details id="replay-details">
           <summary>Scheduled look details</summary>
-          <p class="table-note">P-values and e-values are rounded for display. Each first crossing includes its exact, inclusive A-win cutoff.</p>
+          <p class="table-note">Data-pair indices start at 1 after the header and skip blank lines. Ordinary fixed-look p-values and e-values are rounded for display. Each first crossing includes its exact, inclusive A-win cutoff.</p>
           <div class="table-wrap" tabindex="0" role="region" aria-label="Scheduled look results">
             <table>
               <caption class="sr-only">Observed scheduled looks, paired outcomes and first rejections</caption>
               <thead>
-                <tr><th scope="col">Discordant pairs</th><th scope="col">Original pair</th><th scope="col">A wins</th><th scope="col">p-value</th><th scope="col">E-value</th><th scope="col">First rejection</th></tr>
+                <tr><th scope="col">Discordant pairs</th><th scope="col">Data pair index</th><th scope="col">A wins</th><th scope="col">Ordinary fixed-look p-value</th><th scope="col">E-value</th><th scope="col">First rejection</th></tr>
               </thead>
               <tbody id="replay-rows"></tbody>
             </table>

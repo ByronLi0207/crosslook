@@ -62,11 +62,12 @@ async function runSmoke(page, origin) {
     const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
     return pixels.some(value => value > 0);
   }), 'The chart canvas must be painted.');
-  assert.match(await page.locator('#crossing-cards [data-policy="naive"]').innerText(), /Discordance 6 \(pair 8\)/);
+  assert.match(await page.locator('#crossing-cards [data-policy="naive"]').innerText(), /Discordance 6 \(data pair 8\)/);
   await page.getByLabel(/target false-positive rate.*percent/i).waitFor();
   await page.getByLabel(/alternative A win rate.*percent/i).waitFor();
 
   await page.locator('label[for="view-alt"]').click();
+  await page.locator('#chart-description').filter({ hasText: /rejection in either direction/i }).waitFor();
   assert.equal(await page.locator('[data-legend-value="naive"]').innerText(), '66.96%');
   const comparison = page.getByRole('table', { name: /^Cumulative probabilities at selected look/ });
   assert.equal(await comparison.locator('[data-look-risk="naive"]').innerText(), '22.73%');
@@ -134,10 +135,12 @@ async function runSmoke(page, origin) {
   assert.equal(await page.locator('#replay-error').isVisible(), false);
 
   await checkSameFileReplay(page, file);
+  await checkCrossingPreset(page, origin);
   await page.getByRole('button', { name: 'Load synthetic example' }).click();
   await page.getByText('Loaded: Synthetic example', { exact: true }).waitFor();
   await checkExactAlpha(page);
   await checkDecisionPrecision(page, file);
+  await checkAlternativeRounding(page);
   await checkReplayLimits(page, file);
 
   await page.setViewportSize({ width: 360, height: 780 });
@@ -155,6 +158,7 @@ async function checkDesignInputBounds(page) {
   const examples = [
     ['horizon', '100.000000000000000001', /horizon/i],
     ['stride', '1.0000000000000000001', /look stride/i],
+    ['alpha', '0.5', /false-positive target/i],
     ['alternative', '100.000000000000000001', /alternative/i],
     ['alternative', '-1e-998', /alternative/i],
   ];
@@ -164,9 +168,41 @@ async function checkDesignInputBounds(page) {
     await field.fill(input);
     await page.getByRole('button', { name: 'Update audit' }).click();
     await page.locator('#design-error').filter({ hasText: error }).waitFor();
+    assert.equal(await field.getAttribute('aria-invalid'), 'true');
+    assert.equal(await field.getAttribute('aria-describedby'), `${id}-range design-error`);
+    assert.ok(await field.evaluate(input => input === document.activeElement));
     assert.equal(await page.locator('#export-design').innerText(), applied);
     await field.fill(original);
+    assert.equal(await field.getAttribute('aria-invalid'), null);
+    assert.equal(await field.getAttribute('aria-describedby'), `${id}-range`);
   }
+}
+
+async function checkCrossingPreset(page, origin) {
+  const button = page.getByRole('button', { name: 'Load crossing example' });
+  const fixtureUrl = new URL('crosslook/replay-pairs.csv', origin).href;
+  const abort = route => route.abort();
+  await page.route(fixtureUrl, abort);
+  const getApplied = () => page.locator('#export-design').innerText();
+  const previousDesign = await getApplied();
+  const previousSource = await page.locator('#source-label').innerText();
+  const fields = ['horizon', 'stride', 'alpha', 'alternative'].map(id => page.locator('#' + id));
+  await fields[3].fill('55');
+  const previousDraft = await Promise.all(fields.map(field => field.inputValue()));
+  await button.click();
+  await page.locator('#replay-error').filter({ hasText: 'The crossing example could not be loaded.' }).waitFor();
+  assert.equal(await getApplied(), previousDesign);
+  assert.equal(await page.locator('#source-label').innerText(), previousSource);
+  assert.deepEqual(await Promise.all(fields.map(field => field.inputValue())), previousDraft);
+  await page.unroute(fixtureUrl, abort);
+
+  await button.click();
+  await page.getByText('Loaded: Crossing example', { exact: true }).waitFor();
+  assert.deepEqual(await Promise.all(fields.map(field => field.inputValue())), ['10', '2', '5', '60']);
+  assert.match(await getApplied(), /10 discordant pairs, a look stride of 2, a 5% target/);
+  assert.match(await page.locator('#replay-schedule').innerText(), /6 A wins and 4 B wins/);
+  assert.match(await page.locator('#crossing-cards [data-policy="naive"]').innerText(), /Discordance 6 \(data pair 7\)/);
+  assert.equal(await page.locator('#replay-error').isVisible(), false);
 }
 
 async function checkCrossingExample(page) {
@@ -262,16 +298,32 @@ async function checkDecisionPrecision(page, file) {
 
   await file.setInputFiles({
     name: 'seven-a-wins.csv', mimeType: 'text/csv',
-    buffer: Buffer.from('a,b\n' + '1,0\n'.repeat(7) + '0,1\n'.repeat(2)),
+    buffer: Buffer.from('a,b\n\n' + '1,0\n'.repeat(4) + '\n' + '1,0\n'.repeat(3) + '0,1\n'.repeat(2)),
   });
   await page.getByText('Loaded: seven-a-wins.csv', { exact: true }).waitFor();
   assert.match(await page.locator('#replay-schedule').innerText(), /7 A wins and 0 B wins/);
-  assert.match(await page.locator('#crossing-cards [data-policy="fixed"]').innerText(), /Discordance 7 \(pair 7\)/);
+  assert.match(await page.locator('#crossing-cards [data-policy="fixed"]').innerText(), /Discordance 7 \(data pair 7\)/);
   await page.getByText('Scheduled look details').click();
   await page.getByRole('columnheader', { name: 'Discordant pairs', exact: true }).waitFor();
+  await page.getByRole('columnheader', { name: 'Data pair index', exact: true }).waitFor();
+  await page.getByRole('columnheader', { name: 'Ordinary fixed-look p-value', exact: true }).waitFor();
   const row = await page.locator('#replay-rows').innerText();
   assert.match(row, /0\.015625/);
   assert.match(row, /Final look only \(A wins \u2264 0 or \u2265 7\)/);
+}
+
+async function checkAlternativeRounding(page) {
+  const percent = '99.9999999999999999';
+  await page.locator('#alternative').fill(percent);
+  await page.getByRole('button', { name: 'Update audit' }).click();
+  await page.locator('#export-design').filter({ hasText: `${percent}% alternative A win rate` }).waitFor();
+  assert.match(await page.locator('#chart-description').innerText(), /99\.9999999999999999%/);
+  assert.match(await page.locator('#alternative-weight-notice').innerText(), /A-win weight rounds to 1 in binary64/);
+  const csv = await downloadDesign(page);
+  const [header, fixed] = csv.toString('utf8').trimEnd().split('\n').map(row => row.split(','));
+  const columns = Object.fromEntries(header.map((column, i) => [column, fixed[i]]));
+  assert.equal(columns.alternative, '0.999999999999999999');
+  await page.locator('#alternative').fill('60');
 }
 
 async function checkTargetAnnotation(page) {

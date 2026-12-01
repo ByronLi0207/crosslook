@@ -160,6 +160,8 @@ h1 {
   font-size: .88rem;
 }
 .chart-heading p, .export-card .export-design { overflow-wrap: anywhere; }
+.weight-notice { margin-top: .65rem; color: var(--muted); font-size: .83rem; }
+.weight-notice:empty { display: none; }
 .mode-toggle {
   position: relative;
   display: flex;
@@ -216,8 +218,9 @@ h1 {
 
 .design-card { background: #eef1e8; }
 #design-form { display: flex; flex-direction: column; align-items: stretch; }
-#design-form label { margin-block: .9rem .3rem; font-size: .78rem; font-weight: 750; }
-#design-form label small { color: var(--muted); font-size: .72rem; font-weight: 500; margin-left: .16rem; }
+#design-form .design-label { margin-block: .85rem .3rem; line-height: 1.3; }
+#design-form label { font-size: .78rem; font-weight: 750; }
+#design-form .design-label small { display: block; color: var(--muted); font-size: .72rem; }
 #design-form input[type="text"] {
   width: 100%;
   min-height: 38px;
@@ -228,6 +231,7 @@ h1 {
   color: var(--ink);
   font-variant-numeric: tabular-nums;
 }
+#design-form input[aria-invalid="true"] { border-color: var(--coral); }
 .input-unit { position: relative; }
 #design-form .input-unit input { padding-right: 2rem; }
 .input-unit span {
@@ -282,6 +286,7 @@ h1 {
 .section-heading { margin-bottom: .8rem; }
 .section-heading p { margin-top: .2rem; }
 .section-heading .button { flex-shrink: 0; }
+.replay-actions { display: flex; flex-wrap: wrap; gap: .5rem; justify-content: flex-end; }
 .replay-card { padding: clamp(.8rem, 2.1vw, 1.4rem); }
 .import-row strong { display: block; font-size: .88rem; font-weight: 750; }
 .import-row p, .schedule-note, .table-note { color: var(--muted); font-size: .82rem; }
@@ -363,11 +368,12 @@ footer { margin-top: clamp(1.8rem, 4vw, 3.5rem); color: var(--muted); border-top
   .chart-card { min-width: 0; }
   .design-card { order: 1; }
   #design-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: .6rem; align-items: center; }
-  #design-form label { margin: 0; }
+  #design-form .design-label { margin: .45rem 0 0; }
   #design-form > input, .input-unit { margin-top: .5rem; }
   #design-form button, #design-form p { grid-column: 1 / -1; }
   .import-row { flex-wrap: wrap; }
   .section-heading { flex-wrap: wrap; }
+  .replay-actions { justify-content: flex-start; }
   .pair-counts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
@@ -383,9 +389,9 @@ footer { margin-top: clamp(1.8rem, 4vw, 3.5rem); color: var(--muted); border-top
   #risk-chart { margin-top: .35rem; }
   .chart-legend th, .chart-legend td { padding-inline: .24rem; }
   .chart-legend .legend-line { width: .85rem; margin-right: .22rem; }
-  #design-form label small { display: block; margin-left: 0; }
 }
 
-.metrics-heading { margin: 0 0 .55rem; color: var(--muted); font-size: .9rem; letter-spacing: 0; }
+.metrics-heading { margin: 0 0 .25rem; color: var(--muted); font-size: .9rem; letter-spacing: 0; }
+.metrics-scope { max-width: 90ch; margin-bottom: .65rem; color: var(--muted); font-size: .83rem; }
 .design-note, .replay-guidance { color: var(--muted); font-size: .8rem; margin-top: .65rem; }
 .file-totals-title { margin-top: .75rem; font-size: .86rem; }

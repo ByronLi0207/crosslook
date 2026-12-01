@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Preserved alternative decimal inputs in labels and CSV and converted complementary weights independently to retain rare outcomes near either endpoint.
+- Added a one-click crossing preset, accessible field-specific validation, and clearer fixed-look p-value, data-pair index, and power labels.
+- Added monitored and full-file CLI win totals, worked planning examples for clustering and total-case caps, and test setup instructions.
+- Extended the release scan to Git ref names and annotated tags with redacted diagnostics.
+
 - Validated integer and alternative-rate inputs before binary64 conversion. The terminal table now distinguishes small positive risks and powers from zero.
 - Distinguished zero-look, incomplete, and completed replays. Enabled reselection of an edited file and reused the applied audit during imports.
 - Added inclusive cutoffs to the selected-look table, improved input border contrast, and documented the audit CSV schema and a bundled crossing example.

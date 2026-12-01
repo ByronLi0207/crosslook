@@ -1,6 +1,6 @@
 import {
-  audit, auditCsv, DEFAULT_CONFIG, demoPairs, formatProbability, MAX_PAIRS, noCrossingStatus,
-  parseAlternativeRate, parseWholeNumber, replay, scaleDecimal,
+  alternativeWeightNotice, audit, auditCsv, DEFAULT_CONFIG, demoPairs, formatProbability,
+  MAX_PAIRS, noCrossingStatus, parseAlternativeDecimal, parseWholeNumber, replay, scaleDecimal,
 } from './engine.mjs';
 
 const policyLabels = {
@@ -29,6 +29,7 @@ const axisPercent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFr
 const statistic = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 6 });
 const PAGE_SIZE = 12;
 const MAX_CSV_BYTES = 4 * 1024 * 1024;
+const CROSSING_DESIGN = { ...DEFAULT_CONFIG, horizon: 10, stride: 2 };
 
 const byId = (id) => document.getElementById(id);
 const designForm = byId('design-form');
@@ -38,7 +39,10 @@ const context = chart.getContext('2d');
 const fileInput = byId('csv-input');
 const legendRows = byId('chart-legend-rows');
 const legendCells = {};
-const analysisButtons = [designForm.querySelector('button[type="submit"]'), byId('select-csv'), byId('demo-button')];
+const analysisButtons = [
+  designForm.querySelector('button[type="submit"]'), byId('select-csv'),
+  byId('demo-button'), byId('crossing-example-button'),
+];
 
 let currentAudit;
 let currentReplay;
@@ -51,6 +55,7 @@ let pageIndex = 0;
 let analysisPending = false;
 let worker;
 let analysisId = 0;
+let invalidDesignInput;
 
 function element(tag, content, className) {
   const node = document.createElement(tag);
@@ -101,7 +106,7 @@ function describeScenario() {
   const { alpha, alternative } = currentAudit.config;
   byId('chart-description').textContent = scenario === 'null'
     ? `Cumulative false-positive risk when A and B are equally likely to win. The target is ${formatAppliedPercent(alpha)}.`
-    : `Cumulative rejection probability when A wins ${formatAppliedPercent(alternative)} of discordant pairs. Compare each rule's power with its attained null risk below.`;
+    : `Power counts rejection in either direction when A wins ${formatAppliedPercent(alternative)} of discordant pairs. The rules can attain different false-positive rates under the null.`;
   for (const [key, { risk, power }] of Object.entries(legendCells)) {
     const [active, inactive] = scenario === 'null' ? [risk, power] : [power, risk];
     active.dataset.legendValue = key;
@@ -262,6 +267,7 @@ function showAudit(result) {
   updateInspection(result.looks.length - 1);
   describeDesign();
   const { horizon, stride, alpha, alternative } = result.config;
+  byId('alternative-weight-notice').textContent = alternativeWeightNotice(alternative);
   byId('export-design').textContent = `Applied design uses ${number.format(horizon)} discordant pairs, a look stride of ${number.format(stride)}, a ${formatAppliedPercent(alpha)} target and a ${formatAppliedPercent(alternative)} alternative A win rate.`;
 }
 
@@ -269,8 +275,10 @@ function describeDesign() {
   const result = currentAudit;
   let edited = true;
   try {
-    edited = Object.entries(designFromInputs()).some(([key, value]) =>
-      value !== (key === 'alpha' ? scaleDecimal(result.config.alpha) : result.config[key]));
+    const draft = designFromInputs();
+    edited = draft.horizon !== result.config.horizon || draft.stride !== result.config.stride
+      || draft.alpha !== scaleDecimal(result.config.alpha)
+      || draft.alternative !== scaleDecimal(result.config.alternative);
   } catch {
     // An incomplete draft still differs from the applied design.
   }
@@ -284,7 +292,7 @@ function describeDesign() {
 }
 
 function crossingDescription(crossing, policy, observedLooks, reachedHorizon) {
-  if (crossing) return `Discordance ${number.format(crossing.n)} (pair ${number.format(crossing.pairIndex)})`;
+  if (crossing) return `Discordance ${number.format(crossing.n)} (data pair ${number.format(crossing.pairIndex)})`;
   return noCrossingStatus(policy, observedLooks, reachedHorizon);
 }
 
@@ -372,31 +380,61 @@ function formatAppliedPercent(value) {
   return `${scaleDecimal(value, 2)}%`;
 }
 
-function designFromInputs() {
-  const alpha = scaleDecimal(byId('alpha').value.trim(), -2);
+function parseAlpha(value) {
+  const alpha = scaleDecimal(value, -2);
   // Normalized positive fractions with the same "0." prefix sort by decimal value.
   if (!alpha.startsWith('0.') || alpha < '0.01' || alpha > '0.2') {
     throw new RangeError('The false-positive target must be from 1 to 20 percent.');
   }
+  return alpha;
+}
+
+function readDesignInput(id, parse) {
+  const field = byId(id);
+  try {
+    return parse(field.value.trim());
+  } catch (error) {
+    error.field = field;
+    throw error;
+  }
+}
+
+function designFromInputs() {
   return {
-    horizon: parseWholeNumber(byId('horizon').value.trim(), 'Horizon'),
-    stride: parseWholeNumber(byId('stride').value.trim(), 'Look stride'),
-    alpha,
-    alternative: parseAlternativeRate(byId('alternative').value.trim(), -2),
+    horizon: readDesignInput('horizon', value => parseWholeNumber(value, 'Horizon')),
+    stride: readDesignInput('stride', value => parseWholeNumber(value, 'Look stride')),
+    alpha: readDesignInput('alpha', parseAlpha),
+    alternative: readDesignInput('alternative', value => parseAlternativeDecimal(value, -2)),
   };
+}
+
+function clearDesignError() {
+  if (invalidDesignInput) {
+    invalidDesignInput.removeAttribute('aria-invalid');
+    invalidDesignInput.setAttribute('aria-describedby', `${invalidDesignInput.id}-range`);
+    invalidDesignInput = undefined;
+  }
+  showError('design-error', null);
 }
 
 function runDesign(event) {
   event.preventDefault();
-  showError('design-error', null);
+  if (analysisPending) return;
+  clearDesignError();
   try {
     updateAnalysis('design', designFromInputs(), activeCsv, source);
   } catch (error) {
     showError('design-error', error);
+    if (error.field) {
+      invalidDesignInput = error.field;
+      invalidDesignInput.setAttribute('aria-invalid', 'true');
+      invalidDesignInput.setAttribute('aria-describedby', `${invalidDesignInput.id}-range design-error`);
+      invalidDesignInput.focus();
+    }
   }
 }
 
-function requestAnalysis(scope, config, csv) {
+function requestAnalysis(config, csv) {
   if (!worker) {
     worker = new Worker(new URL('./audit-worker.mjs', import.meta.url), { type: 'module' });
   }
@@ -413,7 +451,7 @@ function requestAnalysis(scope, config, csv) {
       worker = undefined;
       reject(new Error('Could not start the audit worker. Reload the page and try again.'));
     };
-    const request = scope === 'design' ? { config } : { appliedAudit: currentAudit };
+    const request = config ? { config } : { appliedAudit: currentAudit };
     worker.postMessage({ id, csv, ...request });
   });
 }
@@ -421,24 +459,37 @@ function requestAnalysis(scope, config, csv) {
 function setAnalysisPending(scope, pending) {
   analysisPending = pending;
   for (const button of analysisButtons) button.disabled = pending;
-  const status = byId(`${scope}-progress`);
-  status.textContent = pending ? (scope === 'design' ? 'Calculating audit…' : 'Calculating replay…') : '';
+  const status = byId(scope === 'preset' ? 'replay-progress' : `${scope}-progress`);
+  const message = scope === 'preset' ? 'Loading crossing example…'
+    : scope === 'design' ? 'Calculating audit…' : 'Calculating replay…';
+  status.textContent = pending ? message : '';
 }
 
 async function updateAnalysis(scope, config, input, nextSource) {
   if (analysisPending) return;
-  const errorId = `${scope}-error`;
+  const preset = scope === 'preset';
+  const errorId = preset ? 'replay-error' : `${scope}-error`;
   showError(errorId, null);
   setAnalysisPending(scope, true);
   try {
     if (input instanceof File && input.size > MAX_CSV_BYTES) {
       throw new RangeError('The CSV exceeds 4 MiB. Save only the a,b outcome columns or use a shorter sequence.');
     }
-    const csv = input instanceof File ? await input.text() : input;
-    const { audit: result, observed } = await requestAnalysis(scope, config, csv);
+    let csv = input instanceof File ? await input.text() : input;
+    if (preset) {
+      const response = await fetch(new URL('./replay-pairs.csv', import.meta.url), { mode: 'same-origin' })
+        .catch(() => null);
+      if (!response?.ok) throw new Error('The crossing example could not be loaded. Try again.');
+      csv = await response.text();
+    }
+    const { audit: result, observed } = await requestAnalysis(config, csv);
     activeCsv = csv;
     source = nextSource;
-    if (scope === 'design') showAudit(result);
+    if (preset) {
+      clearDesignError();
+      syncForm(result.config);
+    }
+    if (result) showAudit(result);
     showReplay(observed);
   } catch (error) {
     showError(errorId, error);
@@ -455,6 +506,10 @@ function readFile() {
 
 function loadDemo() {
   updateAnalysis('replay', null, null, 'Synthetic example');
+}
+
+function loadCrossingExample() {
+  updateAnalysis('preset', CROSSING_DESIGN, null, 'Crossing example');
 }
 
 function downloadAudit() {
@@ -485,8 +540,8 @@ showAudit(audit(DEFAULT_CONFIG));
 showReplay(replay(demoPairs(), currentAudit));
 
 designForm.addEventListener('submit', runDesign);
-designForm.addEventListener('input', () => {
-  showError('design-error', null);
+designForm.addEventListener('input', event => {
+  if (!invalidDesignInput || event.target === invalidDesignInput) clearDesignError();
   describeDesign();
 });
 slider.addEventListener('input', () => updateInspection(Number(slider.value)));
@@ -506,6 +561,7 @@ new ResizeObserver(drawChart).observe(chart);
 byId('select-csv').addEventListener('click', () => fileInput.click());
 fileInput.addEventListener('change', readFile);
 byId('demo-button').addEventListener('click', loadDemo);
+byId('crossing-example-button').addEventListener('click', loadCrossingExample);
 byId('export-button').addEventListener('click', downloadAudit);
 byId('previous-page').addEventListener('click', () => {
   pageIndex -= 1;
