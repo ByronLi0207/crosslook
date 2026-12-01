@@ -103,6 +103,47 @@ test('strict release scans require full history and contributor scans allow shal
   assert.match(full.stdout, /Reachable historical blobs scanned: 3\b/);
 });
 
+test('release scans cover Git refs and reachable annotated tags with redacted diagnostics', t => {
+  const { git, commit, scan } = fixture(t);
+  const placeholderEmail = ['noreply', 'example.com'].join('@');
+  const tag = (name, message, target = 'HEAD', author = '{{AUTHOR}}', email = placeholderEmail) => {
+    git('-c', `user.name=${author}`, '-c', `user.email=${email}`, '-c', 'tag.gpgsign=false',
+      'tag', '-a', '-m', message, name, target);
+  };
+  commit('Add release fixture');
+  tag('v1.0.0', 'Release fixture.');
+  const clean = scan();
+  assert.equal(clean.status, 0, clean.stderr + clean.stdout);
+
+  const refName = ['home', 'fixture', 'snapshot'].join('/');
+  const internalTagName = ['Volumes', 'fixture', 'tag-object'].join('/');
+  const annotationPath = ['', 'Users', 'fixture', 'annotation'].join('/');
+  const taggerPath = ['', 'home', 'fixture', 'identity'].join('/');
+  const taggerEmail = ['tagger', 'example.invalid'].join('@');
+  git('-c', 'tag.gpgsign=false', 'tag', refName);
+  tag(internalTagName, `Draft at ${annotationPath}`, 'HEAD', taggerPath, taggerEmail);
+  tag('outer-tag', 'Wrap the draft tag.', internalTagName);
+  git('tag', '-d', internalTagName);
+
+  for (const contributor of [false, true]) {
+    const result = scan(...(contributor ? ['--contributor'] : []));
+    const output = result.stdout + result.stderr;
+    assert.equal(result.status, 1, output);
+    assert.match(result.stdout, new RegExp(`Local path matches: ${contributor ? 3 : 4}\\b`));
+    assert.match(result.stdout, new RegExp(`Unexpected email matches: ${contributor ? 0 : 1}\\b`));
+    assert.match(result.stderr, /flagged a Git ref name/);
+    assert.match(result.stderr, /flagged an annotated tag name/);
+    assert.match(result.stderr, /flagged an annotated tag message/);
+    if (!contributor) {
+      assert.match(result.stdout, /Unexpected tagger identities: 1\b/);
+      assert.match(result.stderr, /flagged an annotated tag identity/);
+    }
+    for (const privateValue of [refName, internalTagName, annotationPath, taggerPath, taggerEmail]) {
+      assert.ok(!output.includes(privateValue));
+    }
+  }
+});
+
 test('the release scan finds deleted blobs and historical names without repeating or printing secrets', t => {
   const { cwd, write, commit, scan } = fixture(t);
   const token = 'ghp' + '_' + 'A'.repeat(36);

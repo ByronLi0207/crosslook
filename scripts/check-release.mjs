@@ -25,7 +25,7 @@ const credentials = [
   /\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}\b/g,
   /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/g,
 ];
-const allowedCommitEmail = ['noreply', 'example.com'].join('@');
+const placeholderEmail = ['noreply', 'example.com'].join('@');
 const terms = (process.env.CROSSLOOK_PRIVATE_TERMS ?? '')
   .split(/\r?\n/).map(term => term.trim().toLowerCase()).filter(Boolean);
 const utf8 = new TextDecoder('utf-8', { fatal: true });
@@ -33,7 +33,7 @@ const pngSignature = Buffer.from('89504e470d0a1a0a', 'hex');
 const pngDepths = new Map([[0, [1, 2, 4, 8, 16]], [2, [8, 16]], [3, [1, 2, 4, 8]], [4, [8, 16]], [6, [8, 16]]]);
 const pngIntegerMax = 0x7fffffff;
 const maxInflatedPngText = 1024 * 1024;
-const totals = { cjk: 0, paths: 0, emails: 0, names: 0, credentials: 0, identities: 0 };
+const totals = { cjk: 0, paths: 0, emails: 0, names: 0, credentials: 0, identities: 0, taggerIdentities: 0 };
 const seenBlobs = new Set();
 const seenNames = new Set();
 
@@ -43,7 +43,7 @@ function scan(label, text, placeholderEmailAllowed = false) {
     cjk: [...text.matchAll(cjk)].length,
     paths: privatePaths.reduce((count, pattern) => count + [...text.matchAll(pattern)].length, 0),
     emails: [...text.matchAll(email)]
-      .filter(match => !(placeholderEmailAllowed && match[0] === allowedCommitEmail)).length,
+      .filter(match => !(placeholderEmailAllowed && match[0] === placeholderEmail)).length,
     names: terms.filter(term => lower.includes(term)).length,
     credentials: credentials.reduce((count, pattern) => count + [...text.matchAll(pattern)].length, 0),
   };
@@ -155,16 +155,42 @@ function scanGitBlob(id) {
   }
 }
 
+function scanAnnotatedTag(id, contributor) {
+  const contents = git(['cat-file', 'tag', id]);
+  const separator = contents.indexOf('\n\n');
+  if (separator < 0) throw new Error('Invalid annotated tag headers.');
+  const headers = contents.slice(0, separator).split('\n');
+  const name = headers.find(line => line.startsWith('tag '));
+  if (!name) throw new Error('Missing annotated tag name.');
+  scan('an annotated tag name', '/' + name.slice(4));
+  scan('an annotated tag message', contents.slice(separator + 2));
+  if (contributor) return;
+
+  const tagger = headers.find(line => line.startsWith('tagger '));
+  const identity = tagger?.slice(7).replace(/ -?\d+ [+-]\d{4}$/, '') ?? '';
+  if (identity !== `{{AUTHOR}} <${placeholderEmail}>`) totals.taggerIdentities++;
+  scan('an annotated tag identity', identity, true);
+}
+
 function scanHistory(contributor) {
+  const refs = git(['for-each-ref', '--format=%(refname)']).trim().split('\n').filter(Boolean);
+  for (const ref of refs) {
+    // A ref cannot start with a slash. Recognize path-shaped names after the Git namespace.
+    const name = ref.replace(/^refs\/(?:(?:heads|tags|remotes|notes|replace)\/)?/, '/');
+    scan('a Git ref name', name);
+  }
   const objects = git(['rev-list', '--objects', '--no-object-names', '--all']).trim();
   let historicalBlobs = 0;
   if (objects) {
     const types = git(['cat-file', '--batch-check=%(objectname) %(objecttype)'], { input: objects + '\n' });
     for (const entry of types.trim().split('\n')) {
       const [id, type] = entry.split(' ');
-      if (type !== 'blob') continue;
-      historicalBlobs++;
-      scanGitBlob(id);
+      if (type === 'blob') {
+        historicalBlobs++;
+        scanGitBlob(id);
+      } else if (type === 'tag') {
+        scanAnnotatedTag(id, contributor);
+      }
     }
   }
 
@@ -177,7 +203,7 @@ function scanHistory(contributor) {
   if (!contributor) {
     const identities = git(['log', '--all', '--format=%an%x09%ae%x09%cn%x09%ce']).trim()
       .split('\n').filter(Boolean);
-    const allowed = ['{{AUTHOR}}', allowedCommitEmail, '{{AUTHOR}}', allowedCommitEmail].join('\t');
+    const allowed = ['{{AUTHOR}}', placeholderEmail, '{{AUTHOR}}', placeholderEmail].join('\t');
     totals.identities = identities.filter(identity => identity !== allowed).length;
     scan('commit identities', identities.join('\n'), true);
   }
@@ -228,6 +254,8 @@ function main() {
   console.log(`Credential pattern matches: ${totals.credentials}`);
   console.log(contributor ? 'Commit identity check: skipped in contributor mode.'
     : `Unexpected commit identities: ${totals.identities}`);
+  console.log(contributor ? 'Tagger identity check: skipped in contributor mode.'
+    : `Unexpected tagger identities: ${totals.taggerIdentities}`);
   return Object.values(totals).some(Boolean) ? 1 : 0;
 }
 
