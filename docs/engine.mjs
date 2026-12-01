@@ -1,0 +1,306 @@
+export const MAX_HORIZON = 1000;
+export const MAX_PAIRS = 100000;
+export const DEFAULT_CONFIG = Object.freeze({
+  horizon: 100,
+  stride: 1,
+  alpha: 0.05,
+  alternative: 0.6,
+});
+
+const POLICY_NAMES = ['fixed', 'naive', 'spending', 'anytime'];
+
+function countInRange(name, value, minimum, maximum) {
+  if (!Number.isInteger(value) || value < minimum || value > maximum) {
+    throw new RangeError(`${name} must be a whole number from ${minimum} to ${maximum}.`);
+  }
+}
+
+function validatedConfig({
+  horizon = DEFAULT_CONFIG.horizon,
+  stride = DEFAULT_CONFIG.stride,
+  alpha = DEFAULT_CONFIG.alpha,
+  alternative = DEFAULT_CONFIG.alternative,
+} = {}) {
+  countInRange('Horizon', horizon, 1, MAX_HORIZON);
+  countInRange('Look stride', stride, 1, MAX_HORIZON);
+  if (!Number.isFinite(alpha) || alpha <= 0 || alpha >= 1) {
+    throw new RangeError('Alpha must be strictly between 0 and 1.');
+  }
+  if (!Number.isFinite(alternative) || alternative < 0 || alternative > 1) {
+    throw new RangeError('Alternative A win probability must be between 0 and 1.');
+  }
+  return { horizon, stride, alpha, alternative };
+}
+
+// Compare with the shortest decimal representation of alpha, exactly.
+function decimalFraction(value) {
+  const [coefficient, exponent = '0'] = value.toString().split('e');
+  const [whole, fraction = ''] = coefficient.split('.');
+  const digits = BigInt(whole + fraction);
+  const scale = fraction.length - Number(exponent);
+  return scale >= 0
+    ? [digits, 10n ** BigInt(scale)]
+    : [digits * 10n ** BigInt(-scale), 1n];
+}
+
+function binomial(n, k) {
+  const cutoff = Math.min(k, n - k);
+  let coefficient = 1n;
+  for (let index = 1; index <= cutoff; index++) {
+    coefficient = coefficient * BigInt(n - index + 1) / BigInt(index);
+  }
+  return coefficient;
+}
+
+export function exactPValue(n, aWins) {
+  countInRange('Discordances', n, 0, MAX_HORIZON);
+  countInRange('A wins', aWins, 0, n);
+  const cutoff = Math.min(aWins, n - aWins);
+  let coefficient = 1n;
+  let tail = 1n;
+  for (let k = 1; k <= cutoff; k++) {
+    coefficient = coefficient * BigInt(n - k + 1) / BigInt(k);
+    tail += coefficient;
+  }
+  return Math.min(1, Number(2n * tail) / 2 ** n);
+}
+
+export function logEValue(n, aWins) {
+  countInRange('Discordances', n, 0, MAX_HORIZON);
+  countInRange('A wins', aWins, 0, n);
+  const denominator = BigInt(n + 1) * binomial(n, aWins);
+  return Math.log(2 ** n / Number(denominator));
+}
+
+function advanceCounts(previous) {
+  const n = previous.length;
+  const next = new Array(n + 1);
+  next[0] = previous[0];
+  for (let k = 1; k < n; k++) next[k] = previous[k - 1] + previous[k];
+  next[n] = previous[n - 1];
+  return next;
+}
+
+function advanceWeights(previous, win, loss) {
+  const n = previous.length;
+  const next = new Float64Array(n + 1);
+  next[0] = previous[0] * loss;
+  for (let k = 1; k < n; k++) {
+    next[k] = previous[k - 1] * win + previous[k] * loss;
+  }
+  next[n] = previous[n - 1] * win;
+  return next;
+}
+
+function rawCutoff(choose, allowance, alphaDenominator) {
+  let tail = 0n;
+  let cutoff = -1;
+  const middle = (choose.length - 1) / 2;
+  for (let k = 0; k <= middle; k++) {
+    tail += choose[k];
+    if (2n * tail * alphaDenominator > allowance) break;
+    cutoff = k;
+  }
+  return cutoff;
+}
+
+function anytimeCutoff(choose, allowance, alphaDenominator) {
+  const n = choose.length - 1;
+  let cutoff = -1;
+  for (let k = 0; k <= n / 2; k++) {
+    if (BigInt(n + 1) * choose[k] * alphaDenominator > allowance) break;
+    cutoff = k;
+  }
+  return cutoff;
+}
+
+function spendingCutoff(counts, allowance, budgetDenominator) {
+  const n = counts.length - 1;
+  let spent = 0n;
+  let cutoff = -1;
+  for (let k = 0; k <= n / 2; k++) {
+    spent += k === n - k ? counts[k] : counts[k] + counts[n - k];
+    if (spent * budgetDenominator > allowance) break;
+    cutoff = k;
+  }
+  return cutoff;
+}
+
+function recordLook(state, n, cutoff) {
+  let firstCount = 0n;
+  let firstWeight = 0;
+  for (let k = 0; k <= cutoff; k++) {
+    const mirror = n - k;
+    firstCount += state.counts[k];
+    firstWeight += state.weights[k];
+    state.counts[k] = 0n;
+    state.weights[k] = 0;
+    if (k !== mirror) {
+      firstCount += state.counts[mirror];
+      firstWeight += state.weights[mirror];
+      state.counts[mirror] = 0n;
+      state.weights[mirror] = 0;
+    }
+  }
+  state.removed += firstCount;
+  state.power += firstWeight;
+  const totalPaths = 2 ** n;
+  state.rows.push({
+    n,
+    lower: cutoff < 0 ? null : cutoff,
+    upper: cutoff < 0 ? null : n - cutoff,
+    nullFirst: Number(firstCount) / totalPaths,
+    nullCumulative: Number(state.removed) / totalPaths,
+    altFirst: Math.min(1, firstWeight),
+    altCumulative: Math.min(1, state.power),
+  });
+}
+
+export function audit(options) {
+  const config = validatedConfig(options);
+  const { horizon, stride, alpha, alternative } = config;
+  const [alphaNumerator, alphaDenominator] = decimalFraction(alpha);
+  const spendDenominator = alphaDenominator * BigInt(horizon);
+  const states = Object.fromEntries(POLICY_NAMES.map(name => [
+    name, { counts: [1n], weights: [1], removed: 0n, power: 0, rows: [] },
+  ]));
+  const looks = [];
+  let choose = [1n];
+  let pathCount = 1n;
+
+  for (let n = 1; n <= horizon; n++) {
+    pathCount *= 2n;
+    choose = advanceCounts(choose);
+    for (const state of Object.values(states)) {
+      state.counts = advanceCounts(state.counts);
+      state.weights = advanceWeights(state.weights, alternative, 1 - alternative);
+      // Each already-rejected prefix has two extensions at the next depth.
+      state.removed *= 2n;
+    }
+    if (n % stride !== 0 && n !== horizon) continue;
+    looks.push(n);
+
+    const allowance = alphaNumerator * pathCount;
+    const raw = rawCutoff(choose, allowance, alphaDenominator);
+    const anytime = anytimeCutoff(choose, allowance, alphaDenominator);
+    const spending = spendingCutoff(
+      states.spending.counts,
+      allowance * BigInt(n) - states.spending.removed * spendDenominator,
+      spendDenominator,
+    );
+    recordLook(states.fixed, n, n === horizon ? raw : -1);
+    recordLook(states.naive, n, raw);
+    recordLook(states.spending, n, spending);
+    recordLook(states.anytime, n, anytime);
+  }
+
+  const policies = Object.fromEntries(POLICY_NAMES.map(name => {
+    const { rows } = states[name];
+    const final = rows.at(-1);
+    return [name, { rows, nullRisk: final.nullCumulative, power: final.altCumulative }];
+  }));
+  return { config, looks, policies };
+}
+
+function binaryField(value) {
+  const match = /^([01])$|^"([01])"$/.exec(value.trim());
+  return match ? Number(match[1] ?? match[2]) : null;
+}
+
+export function parsePairsCsv(text) {
+  if (typeof text !== 'string') throw new TypeError('CSV content must be text.');
+  const lines = text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/);
+  const header = lines.shift().split(',').map(field => field.trim());
+  if (header.length !== 2 || !/^a$|^"a"$/.test(header[0]) || !/^b$|^"b"$/.test(header[1])) {
+    throw new SyntaxError('The CSV header must be a,b in that order.');
+  }
+  const pairs = [];
+  for (const [index, line] of lines.entries()) {
+    if (!line.trim()) continue;
+    const columns = line.split(',').map(binaryField);
+    if (columns.length !== 2 || columns.includes(null)) {
+      throw new SyntaxError(`Line ${index + 2}: expected two binary values (0 or 1).`);
+    }
+    pairs.push(columns);
+    if (pairs.length > MAX_PAIRS) throw new RangeError(`Use at most ${MAX_PAIRS} pairs.`);
+  }
+  if (!pairs.length) throw new SyntaxError('The CSV needs at least one pair.');
+  return pairs;
+}
+
+export function demoPairs() {
+  const signs = [
+    ...Array(6).fill(1), ...Array(6).fill(0),
+    ...Array.from({ length: 44 }, (_, i) => i % 3 === 0 ? [1, 0] : [0, 1]).flat(),
+  ];
+  return signs.flatMap((sign, i) => {
+    const pair = [sign, 1 - sign];
+    if (i % 5 !== 0) return [pair];
+    const tie = i % 2;
+    return [[tie, tie], pair];
+  });
+}
+
+export function replay(pairs, result) {
+  if (!Array.isArray(pairs) || pairs.length > MAX_PAIRS) {
+    throw new RangeError(`Provide an array of up to ${MAX_PAIRS} pairs.`);
+  }
+  const { looks, policies, config } = result;
+  const firstCrossings = Object.fromEntries(POLICY_NAMES.map(name => [name, null]));
+  const rows = [];
+  let aWins = 0;
+  let discordant = 0;
+
+  for (const [index, pair] of pairs.entries()) {
+    if (!Array.isArray(pair) || pair.length !== 2 || !pair.every(value => value === 0 || value === 1)
+      || pair[0] === undefined || pair[1] === undefined) {
+      throw new TypeError(`Pair ${index + 1} must contain exactly two binary numbers.`);
+    }
+    const [a, b] = pair;
+    if (a === b) continue;
+    discordant++;
+    aWins += a;
+    const lookIndex = rows.length;
+    if (discordant !== looks[lookIndex]) continue;
+
+    const point = { n: discordant, pairIndex: index + 1, aWins };
+    rows.push({
+      ...point,
+      pValue: exactPValue(discordant, aWins),
+      logEValue: logEValue(discordant, aWins),
+    });
+    for (const name of POLICY_NAMES) {
+      const boundary = policies[name].rows[lookIndex];
+      if (firstCrossings[name] === null && boundary.lower !== null
+        && (aWins <= boundary.lower || aWins >= boundary.upper)) {
+        firstCrossings[name] = point;
+      }
+    }
+  }
+  return {
+    pairCount: pairs.length,
+    concordant: pairs.length - discordant,
+    discordant,
+    aWins,
+    bWins: discordant - aWins,
+    monitored: Math.min(discordant, config.horizon),
+    firstCrossings,
+    rows,
+  };
+}
+
+export function auditCsv({ config, policies }) {
+  const lines = [
+    'horizon,stride,alpha,alternative,policy,discordances,lower_a_wins,upper_a_wins,null_first,null_cumulative,alt_first,alt_cumulative',
+  ];
+  const { horizon, stride, alpha, alternative } = config;
+  for (const name of POLICY_NAMES) {
+    for (const row of policies[name].rows) {
+      lines.push([
+        horizon, stride, alpha, alternative, name, row.n, row.lower, row.upper,
+        row.nullFirst, row.nullCumulative, row.altFirst, row.altCumulative,
+      ].join(','));
+    }
+  }
+  return lines.join('\n') + '\n';
+}
