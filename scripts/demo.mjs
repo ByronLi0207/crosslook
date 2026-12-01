@@ -2,8 +2,8 @@ import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import {
-  audit, auditCsv, DEFAULT_CONFIG, demoPairs, formatProbability, noCrossingStatus,
-  parseAlternativeRate, parsePairsCsv, parseWholeNumber, replay, scaleDecimal,
+  alternativeWeightNotice, audit, auditCsv, DEFAULT_CONFIG, demoPairs, formatProbability,
+  noCrossingStatus, parseAlternativeDecimal, parsePairsCsv, parseWholeNumber, replay, scaleDecimal,
 } from '../docs/engine.mjs';
 
 const MAX_CSV_BYTES = 4 * 1024 * 1024;
@@ -24,6 +24,7 @@ const help = `Usage: npm run --silent demo -- [options]
   --help              Show these options
 
 Defaults: horizon 100, stride 1, alpha 0.05, alternative 0.60, synthetic pairs.
+Replay indices are one-based data-pair numbers. Blank CSV lines are skipped.
 `;
 
 async function readPairs(filename) {
@@ -46,8 +47,8 @@ async function readPairs(filename) {
 }
 
 function decimalLabel(value) {
-  const rounded = value.toFixed(2);
-  return Number(rounded) === value ? rounded : String(value);
+  const [whole, fraction = ''] = scaleDecimal(value).split('.');
+  return `${whole}.${fraction.padEnd(2, '0')}`;
 }
 
 function percentLabel(value) {
@@ -68,13 +69,14 @@ function printAudit(result) {
 }
 
 function printReplay(observed, horizon, synthetic) {
-  const { discordant, firstCrossings, monitored, pairCount, rows } = observed;
+  const { aWins, bWins, discordant, firstCrossings, monitored, monitoredAWins, monitoredBWins, pairCount, rows } = observed;
   const source = synthetic ? 'Synthetic' : 'Local';
   console.log(`${source} replay: ${pairCount} input pairs, ${discordant} discordant, ${monitored} monitored, ${rows.length} scheduled looks reached.`);
+  console.log(`Full-file A/B wins: ${aWins} A, ${bWins} B. Monitored A/B wins: ${monitoredAWins} A, ${monitoredBWins} B.`);
   for (const [key, label] of policyLabels) {
     const crossing = firstCrossings[key];
     const status = crossing
-      ? `First rejects at discordance ${crossing.n} (pair ${crossing.pairIndex})`
+      ? `First rejects at discordance ${crossing.n} (data pair ${crossing.pairIndex})`
       : noCrossingStatus(key, rows.length, monitored === horizon);
     console.log(`${label.padEnd(15)}${status}`);
   }
@@ -102,10 +104,12 @@ async function main() {
     horizon: parseWholeNumber(values.horizon ?? DEFAULT_CONFIG.horizon, 'Horizon'),
     stride: parseWholeNumber(values.stride ?? DEFAULT_CONFIG.stride, 'Look stride'),
     alpha: values.alpha ?? DEFAULT_CONFIG.alpha,
-    alternative: parseAlternativeRate(values.alternative ?? DEFAULT_CONFIG.alternative),
+    alternative: parseAlternativeDecimal(values.alternative ?? DEFAULT_CONFIG.alternative),
   };
   const result = audit(config);
   const input = values.pairs === undefined ? null : await readPairs(values.pairs);
+  const notice = alternativeWeightNotice(result.config.alternative);
+  if (notice) console.error(`Crosslook: ${notice}`);
   if (values.csv) {
     process.stdout.write(auditCsv(result));
     return;

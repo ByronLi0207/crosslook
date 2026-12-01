@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  audit, auditCsv, DEFAULT_CONFIG, demoPairs, exactPValue, logEValue,
-  MAX_PAIRS, parsePairsCsv, replay, scaleDecimal,
+  alternativeWeightNotice, audit, auditCsv, DEFAULT_CONFIG, demoPairs, exactPValue, logEValue,
+  MAX_PAIRS, parseAlternativeDecimal, parseAlternativeRate, parsePairsCsv, replay, scaleDecimal,
 } from '../docs/engine.mjs';
 
 const close = (actual, expected, tolerance = 1e-12) => {
@@ -198,10 +198,20 @@ test('configuration and counts reject invalid values', () => {
   for (const patch of [
     { horizon: 0 }, { horizon: 1001 }, { horizon: 2.5 }, { stride: -1 },
     { alpha: 1 }, { alpha: 0 }, { alpha: NaN }, { alternative: 1.1 },
-    { alternative: '0.6' },
+    { alternative: '1.000000000000000001' }, { alternative: '-1e-400' }, { alternative: 'not a rate' },
   ]) assert.throws(() => audit({ ...DEFAULT_CONFIG, ...patch }), RangeError);
   assert.throws(() => exactPValue(4, 5), RangeError);
   assert.throws(() => logEValue(3, -1), RangeError);
+});
+
+test('alternative entries preserve exact decimal text through percentage conversion', () => {
+  const exact = '0.999999999999999999';
+  assert.equal(parseAlternativeDecimal('99.9999999999999999', -2), exact);
+  assert.equal(parseAlternativeRate('75', -2), 0.75);
+  assert.match(alternativeWeightNotice(exact), /A-win weight rounds to 1 in binary64/);
+  assert.match(alternativeWeightNotice('1e-18'), /B-win weight rounds to 1 in binary64/);
+  assert.match(alternativeWeightNotice('1e-400'), /A-win weight underflows to 0 in binary64/);
+  for (const alternative of [0.6, '0', '1']) assert.equal(alternativeWeightNotice(alternative), '');
 });
 
 test('bounded CSV parser preserves order and explains malformed input', () => {

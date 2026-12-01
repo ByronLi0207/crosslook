@@ -33,6 +33,25 @@ test('reproduces the published exact conditional McNemar example', () => {
   assert.equal(exactPValue(8, 7).toFixed(4), '0.0703');
 });
 
+test('mirrored decimal alternatives preserve tiny first crossings at look nine', () => {
+  // The rare sign must fall in the first six positions to survive earlier looks.
+  // At look nine, one rare sign then reaches the symmetric cutoff.
+  const tail = 1e-18;
+  const common = Number('0.999999999999999999');
+  const expected = 6 * (tail * common ** 8 + tail ** 8 * common);
+  for (const [alternative, canonical] of [
+    [tail, tail],
+    ['1e-18', '0.000000000000000001'],
+    ['0.999999999999999999', '0.999999999999999999'],
+  ]) {
+    const result = audit({ horizon: 9, alternative });
+    assert.equal(result.config.alternative, canonical);
+    const final = result.policies.naive.rows.at(-1);
+    assert.equal(final.n, 9);
+    closeTo(final.altFirst, expected, expected * 4e-15, `q=${alternative}`);
+  }
+});
+
 const scenarios = new Map();
 for (const row of reference.filter(({ kind }) => kind === 'audit')) {
   const key = [row.horizon, row.stride, row.alpha, row.alternative].join(',');

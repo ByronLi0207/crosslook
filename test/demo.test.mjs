@@ -34,22 +34,30 @@ test('CLI replay reports the observed first crossing and an unreached final look
   const result = run('--horizon', '6', '--alpha', '0.12', '--pairs', input);
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /Final only +Final look not reached/);
-  assert.match(result.stdout, /Repeated +First rejects at discordance 5 \(pair 6\)/);
+  assert.match(result.stdout, /Repeated +First rejects at discordance 5 \(data pair 6\)/);
   assert.ok(!result.stdout.includes('local-pairs.csv'));
+});
+
+test('CLI replay numbers data pairs across blank lines and distinguishes A/B totals', t => {
+  const input = sampleFile(t, 'a,b\n1,0\n\n1,0\n1,0\n \n1,0\n1,0\n1,0\n1,0\n0,1\n');
+  const result = run('--horizon', '6', '--pairs', input);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Repeated +First rejects at discordance 6 \(data pair 6\)/);
+  assert.match(result.stdout, /Full-file A\/B wins: 7 A, 1 B\. Monitored A\/B wins: 6 A, 0 B\./);
 });
 
 test('synthetic replay prints all four policies with their own crossing or status', () => {
   const allCross = run('--horizon', '6', '--alpha', '0.4');
   assert.equal(allCross.status, 0, allCross.stderr);
-  assert.match(allCross.stdout, /Final only +First rejects at discordance 6 \(pair 8\)/);
-  assert.match(allCross.stdout, /Repeated +First rejects at discordance 3 \(pair 4\)/);
-  assert.match(allCross.stdout, /Alpha spending +First rejects at discordance 4 \(pair 5\)/);
-  assert.match(allCross.stdout, /Anytime-valid +First rejects at discordance 4 \(pair 5\)/);
+  assert.match(allCross.stdout, /Final only +First rejects at discordance 6 \(data pair 8\)/);
+  assert.match(allCross.stdout, /Repeated +First rejects at discordance 3 \(data pair 4\)/);
+  assert.match(allCross.stdout, /Alpha spending +First rejects at discordance 4 \(data pair 5\)/);
+  assert.match(allCross.stdout, /Anytime-valid +First rejects at discordance 4 \(data pair 5\)/);
 
   const threeCross = run('--horizon', '6', '--stride', '3');
   assert.equal(threeCross.status, 0, threeCross.stderr);
   for (const label of ['Final only', 'Repeated', 'Alpha spending']) {
-    assert.match(threeCross.stdout, new RegExp(`${label} +First rejects at discordance 6 \\(pair 8\\)`));
+    assert.match(threeCross.stdout, new RegExp(`${label} +First rejects at discordance 6 \\(data pair 8\\)`));
   }
   assert.match(threeCross.stdout, /Anytime-valid +No rejection at observed looks/);
   assert.match(run('--horizon', '101').stdout, /Final only +Final look not reached/);
@@ -58,10 +66,10 @@ test('synthetic replay prints all four policies with their own crossing or statu
 test('synthetic replay at horizon six and alpha 0.20 reports each first rejection', () => {
   const result = run('--horizon', '6', '--alpha', '0.20');
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /Final only +First rejects at discordance 6 \(pair 8\)/);
-  assert.match(result.stdout, /Repeated +First rejects at discordance 4 \(pair 5\)/);
-  assert.match(result.stdout, /Alpha spending +First rejects at discordance 4 \(pair 5\)/);
-  assert.match(result.stdout, /Anytime-valid +First rejects at discordance 5 \(pair 6\)/);
+  assert.match(result.stdout, /Final only +First rejects at discordance 6 \(data pair 8\)/);
+  assert.match(result.stdout, /Repeated +First rejects at discordance 4 \(data pair 5\)/);
+  assert.match(result.stdout, /Alpha spending +First rejects at discordance 4 \(data pair 5\)/);
+  assert.match(result.stdout, /Anytime-valid +First rejects at discordance 5 \(data pair 6\)/);
 });
 
 test('CLI keeps decimal alpha on both sides of an exact threshold', () => {
@@ -114,6 +122,34 @@ test('CLI distinguishes tiny positive probabilities from zero', () => {
   assert.equal(csv.status, 0, csv.stderr);
   const fixed = csv.stdout.split('\n')[1].split(',');
   assert.equal(Number(fixed[9]), 2 ** -16);
+});
+
+test('CLI preserves the precise alternative in labels and CSV and warns on rounding', () => {
+  const exact = '0.999999999999999999';
+  const options = ['--horizon', '9', '--alternative', exact];
+  const summary = run(...options);
+  assert.equal(summary.status, 0, summary.stderr);
+  assert.ok(summary.stdout.includes(`Power at q=${exact}\n`));
+  assert.match(summary.stderr, /A-win weight rounds to 1 in binary64/);
+
+  const csv = run('--csv', ...options);
+  assert.equal(csv.status, 0, csv.stderr);
+  assert.match(csv.stderr, /A-win weight rounds to 1 in binary64/);
+  const row = csv.stdout.trimEnd().split('\n').slice(1).map(line => line.split(','))
+    .find(fields => fields[4] === 'naive' && fields[5] === '9');
+  assert.equal(row[3], exact);
+  assert.ok(Number(row[10]) > 0);
+});
+
+test('CLI distinguishes true underflow from rounding while keeping exact alternatives', () => {
+  const tiny = '0.' + '0'.repeat(399) + '1';
+  const result = run('--csv', '--horizon', '6', '--alternative', '1e-400');
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /A-win weight underflows to 0 in binary64/);
+  assert.equal(result.stdout.split('\n')[1].split(',')[3], tiny);
+  const endpoint = run('--csv', '--horizon', '6', '--alternative', '0');
+  assert.equal(endpoint.status, 0, endpoint.stderr);
+  assert.equal(endpoint.stderr, '');
 });
 
 test('CLI distinguishes zero-look, partial, and complete replays', t => {

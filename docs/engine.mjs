@@ -66,7 +66,7 @@ export function parseWholeNumber(value, label) {
   return Number(exact);
 }
 
-export function parseAlternativeRate(value, places = 0) {
+export function parseAlternativeDecimal(value, places = 0) {
   const isPercent = places === -2;
   const label = isPercent ? 'Alternative A win rate' : 'Alternative A win probability';
   const exact = inputDecimal(value, label, places);
@@ -74,7 +74,36 @@ export function parseAlternativeRate(value, places = 0) {
     const range = isPercent ? '0 to 100 percent' : '0 to 1';
     throw new RangeError(`${label} must be from ${range}.`);
   }
-  return Number(exact);
+  return exact;
+}
+
+export function parseAlternativeRate(value, places = 0) {
+  return Number(parseAlternativeDecimal(value, places));
+}
+
+function alternativeWeights(exact) {
+  if (exact === '0') return { win: 0, loss: 1 };
+  if (exact === '1') return { win: 1, loss: 0 };
+  const digits = exact.slice(2);
+  // Build the decimal complement before rounding either weight to binary64.
+  const complement = (10n ** BigInt(digits.length) - BigInt(digits)).toString().padStart(digits.length, '0');
+  return { win: Number(exact), loss: Number(`0.${complement}`) };
+}
+
+export function alternativeWeightNotice(value) {
+  const exact = parseAlternativeDecimal(value);
+  if (exact === '0' || exact === '1') return '';
+  const { win, loss } = alternativeWeights(exact);
+  if (win === 0 || loss === 0) {
+    const rare = win === 0 ? 'A' : 'B';
+    return `The alternative ${rare}-win weight underflows to 0 in binary64.`;
+  }
+  if (win === 1 || loss === 1) {
+    const common = win === 1 ? 'A' : 'B';
+    const rare = win === 1 ? 'B' : 'A';
+    return `The alternative ${common}-win weight rounds to 1 in binary64. The ${rare}-win weight is converted independently from decimal.`;
+  }
+  return '';
 }
 
 export function formatProbability(value) {
@@ -106,10 +135,13 @@ function validatedConfig({
   if (!alphaText.startsWith('0.')) {
     throw new RangeError('Alpha must be strictly between 0 and 1.');
   }
-  if (!Number.isFinite(alternative) || alternative < 0 || alternative > 1) {
-    throw new RangeError('Alternative A win probability must be between 0 and 1.');
-  }
-  return { horizon, stride, alpha: typeof alpha === 'string' ? alphaText : alpha, alternative };
+  const alternativeText = parseAlternativeDecimal(alternative);
+  return {
+    horizon,
+    stride,
+    alpha: typeof alpha === 'string' ? alphaText : alpha,
+    alternative: typeof alternative === 'string' ? alternativeText : alternative,
+  };
 }
 
 function binomial(n, k) {
@@ -228,6 +260,7 @@ function recordLook(state, n, cutoff) {
 export function audit(options) {
   const config = validatedConfig(options);
   const { horizon, stride, alpha, alternative } = config;
+  const { win, loss } = alternativeWeights(scaleDecimal(alternative));
   const alphaDigits = scaleDecimal(alpha).slice(2);
   const alphaNumerator = BigInt(alphaDigits);
   const alphaDenominator = 10n ** BigInt(alphaDigits.length);
@@ -244,7 +277,7 @@ export function audit(options) {
     choose = advanceCounts(choose);
     for (const state of Object.values(states)) {
       state.counts = advanceCounts(state.counts);
-      state.weights = advanceWeights(state.weights, alternative, 1 - alternative);
+      state.weights = advanceWeights(state.weights, win, loss);
       // Each already-rejected prefix has two extensions at the next depth.
       state.removed *= 2n;
     }
@@ -378,10 +411,11 @@ export function auditCsv({ config, policies }) {
   ];
   const { horizon, stride, alpha, alternative } = config;
   const alphaText = scaleDecimal(alpha);
+  const alternativeText = scaleDecimal(alternative);
   for (const name of POLICY_NAMES) {
     for (const row of policies[name].rows) {
       lines.push([
-        horizon, stride, alphaText, alternative, name, row.n, row.lower, row.upper,
+        horizon, stride, alphaText, alternativeText, name, row.n, row.lower, row.upper,
         row.nullFirst, row.nullCumulative, row.altFirst, row.altCumulative,
       ].join(','));
     }
