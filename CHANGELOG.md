@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Added opt-in replay CSV export, a shared policy label list, and links from rejection cards to their scheduled-look details.
+- Protected draft inputs while the crossing preset loads and added worker timeout and message-error recovery with browser regressions.
+- Added a runnable multi-look planning example and clarified the paired-classifier example, terminal power labels, and replay interfaces.
+- Expanded the release scan for common home-relative paths and credential formats.
+
 - Preserved alternative decimal inputs in labels and CSV and converted complementary weights independently to retain rare outcomes near either endpoint.
 - Added a one-click crossing preset, accessible field-specific validation, and clearer fixed-look p-value, data-pair index, and power labels.
 - Added monitored and full-file CLI win totals, worked planning examples for clustering and total-case caps, and test setup instructions.

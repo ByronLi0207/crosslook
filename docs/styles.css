@@ -22,7 +22,7 @@ button, input[type="range"] { touch-action: manipulation; }
 a { color: inherit; text-underline-offset: .19em; }
 a:hover { color: var(--teal); }
 button:not(:disabled), input[type="file"]::file-selector-button, summary { cursor: pointer; }
-button:disabled { opacity: .48; }
+button:disabled, input:disabled { opacity: .48; }
 :focus-visible { outline: 2px solid var(--blue); outline-offset: 4px; }
 [hidden] { display: none !important; }
 h1, h2, p { margin: 0; }
@@ -327,6 +327,8 @@ h1 {
 .crossing-card { padding: .55rem .62rem; border: 1px solid var(--rule); border-radius: 5px; }
 .crossing-card h3 { margin: 0 0 .2rem; font-size: .74rem; color: var(--policy); }
 .crossing-card p { font-size: .82rem; font-weight: 650; }
+.crossing-card .crossing-evidence { margin-top: .15rem; color: var(--muted); font-size: .75rem; font-weight: 500; }
+.crossing-look { display: inline-flex; align-items: center; min-height: 24px; color: var(--teal); font-size: .75rem; font-weight: 750; }
 #replay-details { margin-top: .8rem; border-top: 1px solid var(--rule); padding-top: .55rem; }
 #replay-details summary { width: fit-content; font-size: .86rem; font-weight: 750; }
 .table-note { margin-block: .45rem; }
@@ -334,6 +336,7 @@ h1 {
 table { border-collapse: collapse; width: 100%; min-width: 560px; font-size: .78rem; text-align: left; font-variant-numeric: tabular-nums; }
 th, td { border-bottom: 1px solid var(--rule); padding: .46rem .5rem; }
 th { background: var(--soft); }
+#replay-rows tr:focus { outline: 2px solid var(--blue); outline-offset: -2px; background: var(--soft); }
 .pagination { display: flex; align-items: center; gap: .55rem; margin-top: .65rem; color: var(--muted); font-size: .75rem; }
 
 .method-section { display: grid; grid-template-columns: minmax(0, 2fr) minmax(220px, 1fr); gap: 1.3rem; align-items: start; }
@@ -342,7 +345,7 @@ th { background: var(--soft); }
 .export-card { padding: clamp(.8rem, 2.1vw, 1.4rem); }
 .export-card h2 { font-size: 1.14rem; }
 .export-card .export-design { padding: .5rem .65rem; border-radius: 5px; background: var(--soft); }
-.export-card button { margin-top: .8rem; }
+.export-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .8rem; }
 footer { margin-top: clamp(1.8rem, 4vw, 3.5rem); color: var(--muted); border-top: 1px solid var(--rule); }
 .footer-inner { min-height: 55px; font-size: .77rem; }
 .footer-inner span:first-child { font-weight: 750; }

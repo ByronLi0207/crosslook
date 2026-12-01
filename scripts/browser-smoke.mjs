@@ -41,7 +41,9 @@ function waitForServer() {
   });
 }
 
-async function runSmoke(page, origin) {
+async function runGroup(browser, origin, check, options) {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1030 }, ...options });
+  page.setDefaultTimeout(5000);
   const issues = [];
   page.on('pageerror', error => issues.push(error.message));
   page.on('request', request => {
@@ -53,11 +55,21 @@ async function runSmoke(page, origin) {
     if (response.status() >= 400) issues.push('Failed response: ' + response.url());
   });
 
-  const landing = await page.goto(new URL('crosslook/', origin).href);
-  assert.equal(landing.status(), 200);
-  await page.locator('[data-metric="naive"]').filter({ hasText: '22.73%' }).waitFor();
+  try {
+    const landing = await page.goto(new URL('crosslook/', origin).href);
+    assert.equal(landing.status(), 200);
+    await page.locator('[data-metric="naive"]').filter({ hasText: '22.73%' }).waitFor();
+    await check(page, origin);
+    assert.deepEqual(issues, []);
+  } finally {
+    await page.close();
+  }
+}
+
+async function checkChartAndKeyboard(page) {
   assert.equal(await page.locator('[data-metric="naive"]').innerText(), '22.73%');
   assert.equal(await page.locator('[data-metric="fixed"]').innerText(), '3.52%');
+  assert.equal(await page.locator('.metric[data-policy="naive"] .metric-label').innerText(), 'Repeated peeking');
   assert.ok(await page.locator('#risk-chart').evaluate(canvas => {
     const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
     return pixels.some(value => value > 0);
@@ -87,10 +99,10 @@ async function runSmoke(page, origin) {
   await nullOption.focus();
   await nullOption.press('Space');
   assert.ok(await nullOption.isChecked());
+}
 
-  await checkDesignInputBounds(page);
+async function checkCsvImport(page, origin) {
   await checkCrossingExample(page);
-
   const file = page.locator('#csv-input');
   await page.evaluate(() => {
     const postMessage = Worker.prototype.postMessage;
@@ -135,22 +147,22 @@ async function runSmoke(page, origin) {
   assert.equal(await page.locator('#replay-error').isVisible(), false);
 
   await checkSameFileReplay(page, file);
-  await checkCrossingPreset(page, origin);
-  await page.getByRole('button', { name: 'Load synthetic example' }).click();
-  await page.getByText('Loaded: Synthetic example', { exact: true }).waitFor();
-  await checkExactAlpha(page);
-  await checkDecisionPrecision(page, file);
-  await checkAlternativeRounding(page);
-  await checkReplayLimits(page, file);
+}
 
-  await page.setViewportSize({ width: 360, height: 780 });
+async function checkPrecision(page) {
+  await checkDesignInputBounds(page);
+  await checkExactAlpha(page);
+  await checkDecisionPrecision(page, page.locator('#csv-input'));
+  await checkAlternativeRounding(page);
+}
+
+async function checkMobileMethod(page) {
   await checkTargetAnnotation(page);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
     'The page must fit a 360 px viewport.');
   await page.getByRole('link', { name: 'Calculation details' }).click();
   assert.match(page.url(), /\/crosslook\/method\.html$/);
   await page.getByRole('heading', { name: 'Four rejection rules' }).waitFor();
-  assert.deepEqual(issues, []);
 }
 
 async function checkDesignInputBounds(page) {
@@ -194,15 +206,162 @@ async function checkCrossingPreset(page, origin) {
   assert.equal(await getApplied(), previousDesign);
   assert.equal(await page.locator('#source-label').innerText(), previousSource);
   assert.deepEqual(await Promise.all(fields.map(field => field.inputValue())), previousDraft);
+  assert.deepEqual(await Promise.all(fields.map(field => field.isEnabled())), [true, true, true, true]);
   await page.unroute(fixtureUrl, abort);
 
-  await button.click();
+  await page.evaluate(() => {
+    AbortSignal.smokeOriginalTimeout = AbortSignal.timeout;
+    AbortSignal.timeout = milliseconds => AbortSignal.smokeOriginalTimeout(Math.min(milliseconds, 100));
+  });
+  // Leave the intercepted request unanswered until its abort signal expires.
+  const stall = () => {};
+  await page.route(fixtureUrl, stall);
+  try {
+    await Promise.all([page.waitForRequest(fixtureUrl), button.click()]);
+    await page.locator('#replay-error').filter({ hasText: 'The crossing example could not be loaded.' }).waitFor();
+    assert.equal(await getApplied(), previousDesign);
+    assert.deepEqual(await Promise.all(fields.map(field => field.inputValue())), previousDraft);
+    assert.deepEqual(await Promise.all(fields.map(field => field.isEnabled())), [true, true, true, true]);
+  } finally {
+    await page.unroute(fixtureUrl, stall);
+    await page.evaluate(() => {
+      AbortSignal.timeout = AbortSignal.smokeOriginalTimeout;
+      delete AbortSignal.smokeOriginalTimeout;
+    });
+  }
+
+  const { promise: responseAllowed, resolve: allowResponse } = Promise.withResolvers();
+  await page.route(fixtureUrl, async route => {
+    await responseAllowed;
+    await route.continue();
+  });
+  try {
+    await Promise.all([page.waitForRequest(fixtureUrl), button.click()]);
+    await page.locator('#replay-progress').filter({ hasText: 'Loading crossing example' }).waitFor();
+    assert.deepEqual(await Promise.all(fields.map(field => field.isDisabled())), [true, true, true, true]);
+    assert.equal(await fields[3].inputValue(), '55');
+    assert.equal(await getApplied(), previousDesign);
+    assert.equal(await page.locator('#source-label').innerText(), previousSource);
+  } finally {
+    allowResponse();
+  }
   await page.getByText('Loaded: Crossing example', { exact: true }).waitFor();
+  assert.deepEqual(await Promise.all(fields.map(field => field.isEnabled())), [true, true, true, true]);
   assert.deepEqual(await Promise.all(fields.map(field => field.inputValue())), ['10', '2', '5', '60']);
   assert.match(await getApplied(), /10 discordant pairs, a look stride of 2, a 5% target/);
   assert.match(await page.locator('#replay-schedule').innerText(), /6 A wins and 4 B wins/);
   assert.match(await page.locator('#crossing-cards [data-policy="naive"]').innerText(), /Discordance 6 \(data pair 7\)/);
   assert.equal(await page.locator('#replay-error').isVisible(), false);
+}
+
+async function checkWorkerRecovery(page, fault) {
+  await page.clock.install();
+  await page.evaluate(() => {
+    const { postMessage, terminate, addEventListener, removeEventListener } = Worker.prototype;
+    const fault = { terminations: [], listeners: new Map() };
+    globalThis.workerFault = fault;
+    Worker.prototype.postMessage = function (message, ...options) {
+      if (!fault.blocked) {
+        fault.blocked = this;
+        return;
+      }
+      fault.replacement = this;
+      return postMessage.call(this, message, ...options);
+    };
+    Worker.prototype.terminate = function (...options) {
+      fault.terminations.push(this);
+      return terminate.apply(this, options);
+    };
+    Worker.prototype.addEventListener = function (type, listener, options) {
+      if (!fault.listeners.has(this)) fault.listeners.set(this, new Set());
+      fault.listeners.get(this).add(listener);
+      return addEventListener.call(this, type, listener, options);
+    };
+    Worker.prototype.removeEventListener = function (type, listener, options) {
+      fault.listeners.get(this).delete(listener);
+      return removeEventListener.call(this, type, listener, options);
+    };
+  });
+
+  const applied = page.locator('#export-design');
+  const previousDesign = await applied.innerText();
+  const previousReplay = await page.locator('#replay-summary').textContent();
+  const beforeCsv = await downloadDesign(page);
+  const beforeReplayCsv = await downloadReplay(page);
+  const submit = page.getByRole('button', { name: 'Update audit' });
+  const selectable = [submit, ...['#select-csv', '#demo-button', '#crossing-example-button'].map(selector => page.locator(selector))];
+  await page.locator('#alternative').fill('55');
+  await submit.click();
+  await page.waitForFunction(() => globalThis.workerFault.blocked);
+  assert.deepEqual(await Promise.all(selectable.map(button => button.isDisabled())), [true, true, true, true]);
+  if (fault === 'timeout') {
+    await page.clock.fastForward(30_000);
+  } else {
+    await page.evaluate(() => globalThis.workerFault.blocked.dispatchEvent(new MessageEvent('messageerror')));
+  }
+  const error = fault === 'timeout' ? /worker did not respond in time/i : /worker returned an unreadable reply/i;
+  await page.locator('#design-error').filter({ hasText: error }).waitFor();
+  assert.equal(await page.locator('#design-progress').innerText(), '');
+  assert.equal(await applied.innerText(), previousDesign);
+  assert.equal(await page.locator('#replay-summary').textContent(), previousReplay);
+  assert.deepEqual(await downloadDesign(page), beforeCsv);
+  assert.deepEqual(await downloadReplay(page), beforeReplayCsv);
+  assert.equal(await page.locator('#alternative').inputValue(), '55');
+  assert.deepEqual(await Promise.all(selectable.map(button => button.isEnabled())), [true, true, true, true]);
+  assert.ok(await page.evaluate(() => {
+    const { blocked, terminations, listeners } = globalThis.workerFault;
+    return terminations.length === 1 && terminations[0] === blocked && listeners.get(blocked)?.size === 0;
+  }), 'The failed worker must be terminated with all request handlers cleared.');
+
+  await submit.click();
+  await applied.filter({ hasText: '55% alternative A win rate' }).waitFor();
+  await page.clock.fastForward(30_000);
+  assert.equal(await page.locator('#design-error').isVisible(), false);
+  assert.ok(await page.evaluate(() => {
+    const { blocked, replacement, listeners, terminations } = globalThis.workerFault;
+    return replacement && replacement !== blocked
+      && listeners.get(replacement)?.size === 0 && terminations.length === 1;
+  }), 'Retry must use a new worker and clear request listeners and deadlines.');
+}
+
+async function checkCrossingNavigation(page) {
+  await page.locator('#csv-input').setInputFiles({
+    name: 'later-crossings.csv', mimeType: 'text/csv',
+    buffer: Buffer.from('a,b\n' + '1,0\n0,1\n'.repeat(10) + '1,0\n'.repeat(80)),
+  });
+  await page.getByText('Loaded: later-crossings.csv', { exact: true }).waitFor();
+  const details = page.locator('#replay-details');
+  assert.equal(await details.getAttribute('open'), null);
+  for (const [policy, n, aWins, lower, upper, pageRange] of [
+    ['naive', 33, 23, 10, 23, '25-36'],
+    ['fixed', 100, 90, 39, 61, '97-100'],
+    ['spending', 38, 28, 10, 28, '37-48'],
+    ['anytime', 39, 29, 10, 29, '37-48'],
+  ]) {
+    const card = page.locator(`#crossing-cards [data-policy="${policy}"]`);
+    assert.match(await card.innerText(), new RegExp(`${aWins} A wins`));
+    assert.match(await card.innerText(), new RegExp(`≤ ${lower} or ≥ ${upper}`));
+    const link = card.getByRole('link', { name: new RegExp(`look ${n}`, 'i') });
+    await link.focus();
+    await link.press('Enter');
+    const row = page.locator('#replay-rows tr:focus');
+    await row.waitFor();
+    assert.deepEqual((await row.getByRole('cell').allInnerTexts()).slice(0, 3), [String(n), String(n), String(aWins)]);
+    assert.equal(await page.locator('#page-summary').innerText(), `${pageRange} of 100`);
+  }
+}
+
+async function checkReplayExport(page) {
+  await page.getByRole('button', { name: 'Load crossing example' }).click();
+  await page.getByText('Loaded: Crossing example', { exact: true }).waitFor();
+  const cliArgs = [
+    script('demo.mjs'), '--horizon', '10', '--stride', '2', '--alpha', '0.05', '--alternative', '0.6',
+    '--pairs', fileURLToPath(new URL('../docs/replay-pairs.csv', import.meta.url)),
+  ];
+  const replay = await downloadReplay(page);
+  assert.deepEqual(replay, execFileSync(process.execPath, [...cliArgs, '--replay-csv']));
+  const design = await downloadDesign(page);
+  assert.deepEqual(design, execFileSync(process.execPath, [...cliArgs, '--csv']));
 }
 
 async function checkCrossingExample(page) {
@@ -273,12 +432,20 @@ async function waitForTarget(page, percent) {
   await page.locator('#export-design').filter({ hasText: `${percent}% target` }).waitFor();
 }
 
-async function downloadDesign(page) {
+function downloadDesign(page) {
+  return downloadCsv(page, 'Download audit CSV', 'crosslook-audit.csv');
+}
+
+function downloadReplay(page) {
+  return downloadCsv(page, 'Download replay CSV', 'crosslook-replay.csv');
+}
+
+async function downloadCsv(page, name, filename) {
   const [download] = await Promise.all([
     page.waitForEvent('download'),
-    page.getByRole('button', { name: 'Download audit CSV' }).click(),
+    page.getByRole('button', { name }).click(),
   ]);
-  assert.equal(download.suggestedFilename(), 'crosslook-audit.csv');
+  assert.equal(download.suggestedFilename(), filename);
   const chunks = [];
   for await (const chunk of await download.createReadStream()) chunks.push(chunk);
   return Buffer.concat(chunks);
@@ -363,12 +530,13 @@ async function checkTargetAnnotation(page) {
     `Target annotation is clipped inside the canvas: ${bounds}`);
 }
 
-async function checkReplayLimits(page, file) {
+async function checkReplayLimits(page) {
+  const file = page.locator('#csv-input');
   for (const [id, value] of [['horizon', '1000'], ['stride', '1'], ['alpha', '5']]) {
     await page.locator('#' + id).fill(value);
   }
   await page.getByRole('button', { name: 'Update audit' }).click();
-  await waitForTarget(page, '5');
+  await page.locator('#export-design').filter({ hasText: '1,000 discordant pairs' }).waitFor();
   await file.setInputFiles({
     name: 'maximum.csv', mimeType: 'text/csv',
     buffer: Buffer.from('a,b\n' + '1,0\n0,1\n'.repeat(50000)),
@@ -401,11 +569,30 @@ try {
   const origin = await waitForServer();
   const channel = browserName === 'chromium' ? process.env.CROSSLOOK_BROWSER_CHANNEL || undefined : undefined;
   browser = await browserType.launch({ channel });
-  const page = await browser.newPage({ viewport: { width: 1440, height: 1030 } });
-  page.setDefaultTimeout(5000);
-  await runSmoke(page, origin);
-  console.log(`Browser smoke passed (${browserName}): Pages subpath, chart, keyboard, worker replay and recovery, export parity, exact alpha, accessible readouts, and mobile layout.`);
-  console.log('CSV limits passed: 4 MiB and 100,000 pairs accepted, one extra byte or pair rejected.');
+  const groups = [
+    ['Chart, keyboard and readouts', checkChartAndKeyboard],
+    ['CSV import and recovery', checkCsvImport],
+    ['Crossing preset and draft controls', checkCrossingPreset],
+    ['Worker timeout and retry', page => checkWorkerRecovery(page, 'timeout')],
+    ['Worker message error and retry', page => checkWorkerRecovery(page, 'messageerror')],
+    ['Crossing cards and look navigation', checkCrossingNavigation],
+    ['Design and replay CSV parity', checkReplayExport],
+    ['Input bounds and numerical precision', checkPrecision],
+    ['CSV byte and row limits', checkReplayLimits],
+    ['Mobile layout and method page', checkMobileMethod, { viewport: { width: 360, height: 780 } }],
+  ];
+  let failures = 0;
+  for (const [name, check, options] of groups) {
+    try {
+      await runGroup(browser, origin, check, options);
+      console.log(`PASS ${name}`);
+    } catch (error) {
+      console.error(`FAIL ${name}\n${error.stack}`);
+      failures += 1;
+    }
+  }
+  console.log(`Browser smoke (${browserName}): ${groups.length - failures}/${groups.length} groups passed.`);
+  if (failures) process.exitCode = 1;
 } finally {
   try {
     await browser?.close();

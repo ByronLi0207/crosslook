@@ -41,6 +41,13 @@ The default synthetic sequence starts with six A wins before balancing out to eq
 
 Import a UTF-8 CSV with exactly two columns, `a,b`, in observation order. For paired classifier evaluation, enter 1 when that system predicts the case correctly and 0 when it does not. Each row contains the two predictions scored on the same labeled case. [Bundled synthetic CSV](docs/example-pairs.csv).
 
+| Known label | A predicts | B predicts | CSV row |
+|---|---|---|---|
+| Cat | Cat | Dog | `1,0` |
+| Cat | Dog | Dog | `0,0` |
+
+The second case records a concordance because both predictions are wrong. The CSV uses correctness indicators.
+
 ```csv
 a,b
 1,0
@@ -49,7 +56,7 @@ a,b
 0,0
 ```
 
-A discordance is a pair where A and B differ. Concordances remain in the original pair count. A look happens after a scheduled number of **discordant** pairs, and the horizon is always a scheduled look. Replay shows the first crossing by policy, its one-based data-pair index, and the ordinary fixed-look p-value and e-value at observed looks. The data-pair index counts outcome rows after the header and skips blank lines. CSV validation errors use physical file line numbers. It uses the planned horizon even when the file ends early. The table shows rounded statistics beside exact, inclusive first-crossing cutoffs. Design choices made after seeing outcomes make the replay exploratory.
+A discordance is a pair where A and B differ. Concordances remain in the original pair count. A look happens after a scheduled number of **discordant** pairs, and the horizon is always a scheduled look. The CLI summary gives A/B totals and the first rejection by policy. The browser also shows the ordinary fixed-look p-value and e-value at each observed look, with exact, inclusive cutoffs at first rejections. Both report the one-based data-pair index. The data-pair index counts outcome rows after the header and skips blank lines. CSV validation errors use physical file line numbers. Replay uses the planned horizon when the file ends early. Design choices made after seeing outcomes make the replay exploratory.
 
 Replay the bundled four-row file from the repository root. Alpha and the alternative A-win probability are fractions.
 
@@ -79,7 +86,7 @@ The file contains 14 pairs, including two concordances. Repeated peeking first r
 
 Save the first CSV snippet as `pairs.csv` and pass `--pairs pairs.csv` to run a local copy. Choose the plan before viewing the data. Run `npm run demo -- --help` for options.
 
-## Audit CSV
+## Export an audit or a replay
 
 **Download audit CSV** exports design results. The browser holds imported pair outcomes in memory. The CSV contains one row per policy and scheduled look. Generate the same default audit in a terminal with `npm run --silent demo -- --csv > audit.csv`.
 
@@ -91,6 +98,14 @@ Save the first CSV snippet as `pairs.csv` and pass `--pairs pairs.csv` to run a 
 | `lower_a_wins`, `upper_a_wins` | Inclusive A-win counts. A surviving path crosses at or below the lower cutoff or at or above the upper cutoff. Both cells are blank when that policy has no rejection boundary at the look. |
 | `null_first`, `alt_first` | Fractions for a first rejection at this look, under the null and alternative respectively. |
 | `null_cumulative`, `alt_cumulative` | Fractions for at least one rejection through this look, under the null and alternative respectively. |
+
+**Download replay CSV** exports the applied settings, scheduled looks, inclusive cutoffs, and observed replay statistics. To export the crossing example from the CLI, run:
+
+```sh
+npm run --silent demo -- --replay-csv --horizon 10 --stride 2 --pairs docs/replay-pairs.csv > replay.csv
+```
+
+The replay CSV also has one row per policy and scheduled look. `look_reached` records whether the paired outcomes reached the look. `data_pair_index`, `a_wins`, `fixed_look_p_value`, and `e_value` describe reached looks. `first_crossing` is true only on a policy's first rejection. At unreached looks, the observed fields and `first_crossing` are blank. Cutoffs are present whenever the plan has a rejection boundary. Use one export flag per CLI invocation.
 
 ## Rules and assumptions
 
@@ -106,7 +121,13 @@ The browser and CLI retain decimal alpha for exact cutoff comparisons. The null 
 
 Suppose each subject contributes two discordant rows and both rows always share a fair sign. The second row's sign is determined by the first. With two independent subjects, four recorded signs are unanimous with probability 50%, compared with 12.5% for four independent fair signs.
 
-For a total-case cap, suppose independent cases are discordant 40% of the time and their discordance indicators are independent of the sequence of discordant signs. With a cap of 20 total cases, the chance of reaching a horizon of 10 discordances is 24.47%. For a final-only 5% test and a 60% A-win rate among discordances, power is 4.80% through 10 discordances and 1.18% by the total-case cap. The method page gives the calculation and extends it to multiple looks. [Planning examples](docs/method.html#planning).
+For a total-case cap, suppose independent cases are discordant 40% of the time and their discordance indicators are independent of the sequence of discordant signs. With a cap of 20 total cases, the chance of reaching a horizon of 10 discordances is 24.47%. For a final-only 5% test and a 60% A-win rate among discordances, power is 4.80% through 10 discordances and 1.18% by the total-case cap. For a multi-look choice, use the same 40% pilot discordance with a target paired lift of eight percentage points. This implies `q = 0.60`. Run the worked calculation from the repository root:
+
+```sh
+node scripts/plan-example.mjs
+```
+
+The example uses 100 planned discordances and a 250-case cap. Filter by attained false-positive risk through the horizon. Repeated peeking exceeds the 5% ceiling at 22.73%. Of the qualifying rules, final-only testing has the highest horizon power at 46.21% and always uses 100 discordances. Alpha spending has the highest power by the 250-case cap at 41.18%, compared with 24.21% for final-only testing. Under the alternative, alpha spending averages 83.01 discordances before rejection or the planned horizon. The calculation weights exported first-crossing probabilities by the chance of reaching each look. [Planning examples](docs/method.html#planning).
 
 ## Validation
 
@@ -126,7 +147,7 @@ npm run test:browser
 
 `npm test` runs an exhaustive short-path check and tests boundaries, replay, CSV, and numerical results. The checked-in base R fixture uses `binom.test`, `pbinom`, `lbeta`, and an independently written survivor convolution for seven configurations. One test reproduces the two-sided exact p-value of 0.0703 (rounded) from Fagerland et al.'s worked example. [Primary paper](https://doi.org/10.1186/1471-2288-13-91).
 
-GitHub Actions runs the test suite, default example, and release scan on Ubuntu for Node 22 and 24. Separate Chromium, Firefox, and WebKit smoke jobs verify the static app and CSV workflow at a Pages-style subpath. Running the app, numerical demo, and Node tests requires zero npm dependencies. R is optional and only needed to regenerate the fixture. See [CONTRIBUTING.md](CONTRIBUTING.md).
+GitHub Actions runs the test suite, default example, and `npm run check:release -- --contributor` on Ubuntu for Node 22 and 24. The release scan checks for known credential formats and common home-relative paths. Separate Chromium, Firefox, and WebKit smoke jobs verify the static app and CSV workflow at a Pages-style subpath. Running the app, numerical demo, and Node tests requires zero npm dependencies. R is optional and only needed to regenerate the fixture. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Related tools
 

@@ -1,14 +1,8 @@
 import {
   alternativeWeightNotice, audit, auditCsv, DEFAULT_CONFIG, demoPairs, formatProbability,
-  MAX_PAIRS, noCrossingStatus, parseAlternativeDecimal, parseWholeNumber, replay, scaleDecimal,
+  MAX_PAIRS, noCrossingStatus, parseAlternativeDecimal, parseWholeNumber, POLICY_LABELS,
+  replay, replayCsv, scaleDecimal,
 } from './engine.mjs';
-
-const policyLabels = {
-  naive: 'Repeated peeking',
-  fixed: 'Final look only',
-  spending: 'Alpha spending',
-  anytime: 'Anytime-valid',
-};
 
 const plotOrder = ['fixed', 'anytime', 'spending', 'naive'];
 const policyColors = {
@@ -23,12 +17,13 @@ const policyDashes = {
   spending: [2, 3],
   anytime: [9, 4],
 };
-const policyKeys = Object.keys(policyLabels);
+const policyKeys = ['naive', ...Object.keys(POLICY_LABELS).filter(key => key !== 'naive')];
 const number = new Intl.NumberFormat('en-US');
 const axisPercent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 2 });
 const statistic = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 6 });
 const PAGE_SIZE = 12;
 const MAX_CSV_BYTES = 4 * 1024 * 1024;
+const ANALYSIS_TIMEOUT_MS = 15_000;
 const CROSSING_DESIGN = { ...DEFAULT_CONFIG, horizon: 10, stride: 2 };
 
 const byId = (id) => document.getElementById(id);
@@ -84,7 +79,7 @@ function createLegend() {
     heading.scope = 'row';
     const line = element('span', '', 'legend-line');
     line.setAttribute('aria-hidden', 'true');
-    heading.append(line, element('span', policyLabels[key]));
+    heading.append(line, element('span', POLICY_LABELS[key]));
     const risk = element('td');
     risk.dataset.lookRisk = key;
     const power = element('td');
@@ -128,7 +123,7 @@ function updateInspection(index) {
     risk.textContent = formatProbability(nullCumulative);
     power.textContent = formatProbability(altCumulative);
     cutoff.textContent = lower === null ? 'No rejection boundary' : formatCutoffs(lower, upper);
-    readout.push(`${policyLabels[key]} ${scenario === 'null' ? risk.textContent : power.textContent}`);
+    readout.push(`${POLICY_LABELS[key]} ${scenario === 'null' ? risk.textContent : power.textContent}`);
   }
   byId('chart-summary').textContent = `Through ${number.format(look)} discordant pairs under the ${scenario === 'null' ? 'null' : 'alternative'}, ${readout.join(', ')}.`;
   drawChart();
@@ -327,10 +322,29 @@ function showReplay(observed) {
   byId('crossing-cards').replaceChildren(...policyKeys.map((key) => {
     const card = element('article', '', 'crossing-card');
     card.dataset.policy = key;
+    const crossing = firstCrossings[key];
     card.append(
-      element('h3', policyLabels[key]),
-      element('p', crossingDescription(firstCrossings[key], key, rows.length, monitored === horizon)),
+      element('h3', POLICY_LABELS[key]),
+      element('p', crossingDescription(crossing, key, rows.length, monitored === horizon)),
     );
+    if (crossing) {
+      const index = currentAudit.looks.indexOf(crossing.n);
+      const { lower, upper } = currentAudit.policies[key].rows[index];
+      const evidence = `${number.format(crossing.aWins)} A wins · cutoff ${formatCutoffs(lower, upper)}`;
+      const link = element('a', `View look ${number.format(crossing.n)}`, 'crossing-look');
+      const rowId = `replay-look-${crossing.n}`;
+      link.href = `#${rowId}`;
+      link.addEventListener('click', event => {
+        event.preventDefault();
+        byId('replay-details').open = true;
+        pageIndex = Math.floor(index / PAGE_SIZE);
+        showReplayPage();
+        const row = byId(rowId);
+        row.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        row.focus({ preventScroll: true });
+      });
+      card.append(element('p', evidence, 'crossing-evidence'), link);
+    }
     return card;
   }));
   showReplayPage();
@@ -345,7 +359,7 @@ function showReplayPage() {
     const crossingIndex = first + displayIndex;
     const crossed = policyKeys.filter(key => firstCrossings[key]?.n === n).map(key => {
       const { lower, upper } = currentAudit.policies[key].rows[crossingIndex];
-      return `${policyLabels[key]} (A wins ${formatCutoffs(lower, upper)})`;
+      return `${POLICY_LABELS[key]} (A wins ${formatCutoffs(lower, upper)})`;
     });
     const cells = [
       number.format(n), number.format(pairIndex), number.format(aWins),
@@ -353,6 +367,8 @@ function showReplayPage() {
       crossed.join('; ') || 'None',
     ];
     const row = element('tr');
+    row.id = `replay-look-${n}`;
+    row.tabIndex = -1;
     row.append(...cells.map((value) => element('td', value)));
     return row;
   });
@@ -435,34 +451,68 @@ function runDesign(event) {
 }
 
 function requestAnalysis(config, csv) {
-  if (!worker) {
-    worker = new Worker(new URL('./audit-worker.mjs', import.meta.url), { type: 'module' });
-  }
+  const instance = worker ??= new Worker(new URL('./audit-worker.mjs', import.meta.url), { type: 'module' });
   const id = ++analysisId;
   return new Promise((resolve, reject) => {
-    worker.onmessage = ({ data }) => {
-      if (data.id !== id) return;
+    const clearRequest = () => {
+      window.clearTimeout(timeout);
+      instance.removeEventListener('message', onMessage);
+      instance.removeEventListener('error', onError);
+      instance.removeEventListener('messageerror', onMessageError);
+    };
+    const fail = (message) => {
+      clearRequest();
+      instance.terminate();
+      worker = undefined;
+      reject(new Error(message));
+    };
+    const onMessage = ({ data }) => {
+      if (data?.id !== id) return;
+      clearRequest();
       if (data.error) reject(new Error(data.error));
       else resolve(data);
     };
-    worker.onerror = (event) => {
+    const onError = (event) => {
       event.preventDefault();
-      worker.terminate();
-      worker = undefined;
-      reject(new Error('Could not start the audit worker. Reload the page and try again.'));
+      fail('The audit worker stopped. Try again.');
     };
+    const onMessageError = () => fail('The audit worker returned an unreadable reply. Try again.');
+    const timeout = window.setTimeout(() => fail('The audit worker did not respond in time. Try again.'), ANALYSIS_TIMEOUT_MS);
+    instance.addEventListener('message', onMessage);
+    instance.addEventListener('error', onError);
+    instance.addEventListener('messageerror', onMessageError);
     const request = config ? { config } : { appliedAudit: currentAudit };
-    worker.postMessage({ id, csv, ...request });
+    try {
+      instance.postMessage({ id, csv, ...request });
+    } catch {
+      fail('Could not send the request to the audit worker. Try again.');
+    }
   });
 }
 
 function setAnalysisPending(scope, pending) {
   analysisPending = pending;
   for (const button of analysisButtons) button.disabled = pending;
+  if (scope === 'preset') {
+    for (const field of designForm.querySelectorAll('input')) field.disabled = pending;
+  }
   const status = byId(scope === 'preset' ? 'replay-progress' : `${scope}-progress`);
   const message = scope === 'preset' ? 'Loading crossing example…'
     : scope === 'design' ? 'Calculating audit…' : 'Calculating replay…';
   status.textContent = pending ? message : '';
+}
+
+async function readCrossingCsv() {
+  try {
+    const response = await fetch(new URL('./replay-pairs.csv', import.meta.url), {
+      mode: 'same-origin',
+      signal: AbortSignal.timeout(ANALYSIS_TIMEOUT_MS),
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return await response.text();
+  } catch (error) {
+    throw new Error('The crossing example could not be loaded. Try again.', { cause: error });
+  }
 }
 
 async function updateAnalysis(scope, config, input, nextSource) {
@@ -475,13 +525,9 @@ async function updateAnalysis(scope, config, input, nextSource) {
     if (input instanceof File && input.size > MAX_CSV_BYTES) {
       throw new RangeError('The CSV exceeds 4 MiB. Save only the a,b outcome columns or use a shorter sequence.');
     }
-    let csv = input instanceof File ? await input.text() : input;
-    if (preset) {
-      const response = await fetch(new URL('./replay-pairs.csv', import.meta.url), { mode: 'same-origin' })
-        .catch(() => null);
-      if (!response?.ok) throw new Error('The crossing example could not be loaded. Try again.');
-      csv = await response.text();
-    }
+    let csv = input;
+    if (preset) csv = await readCrossingCsv();
+    else if (input instanceof File) csv = await input.text();
     const { audit: result, observed } = await requestAnalysis(config, csv);
     activeCsv = csv;
     source = nextSource;
@@ -512,12 +558,12 @@ function loadCrossingExample() {
   updateAnalysis('preset', CROSSING_DESIGN, null, 'Crossing example');
 }
 
-function downloadAudit() {
-  const blob = new Blob([auditCsv(currentAudit)], { type: 'text/csv;charset=utf-8' });
+function downloadCsv(text, filename) {
+  const blob = new Blob([text], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const link = element('a');
   link.href = url;
-  link.download = 'crosslook-audit.csv';
+  link.download = filename;
   document.body.append(link);
   link.click();
   link.remove();
@@ -534,6 +580,9 @@ function inspectPointer(event) {
 }
 
 createLegend();
+for (const label of document.querySelectorAll('.metric-label')) {
+  label.textContent = POLICY_LABELS[label.parentElement.dataset.policy];
+}
 syncForm(DEFAULT_CONFIG);
 byId('csv-help').append(` Up to ${number.format(MAX_PAIRS)} pairs and 4 MiB.`);
 showAudit(audit(DEFAULT_CONFIG));
@@ -562,7 +611,8 @@ byId('select-csv').addEventListener('click', () => fileInput.click());
 fileInput.addEventListener('change', readFile);
 byId('demo-button').addEventListener('click', loadDemo);
 byId('crossing-example-button').addEventListener('click', loadCrossingExample);
-byId('export-button').addEventListener('click', downloadAudit);
+byId('export-button').addEventListener('click', () => downloadCsv(auditCsv(currentAudit), 'crosslook-audit.csv'));
+byId('replay-export-button').addEventListener('click', () => downloadCsv(replayCsv(currentAudit, currentReplay), 'crosslook-replay.csv'));
 byId('previous-page').addEventListener('click', () => {
   pageIndex -= 1;
   showReplayPage();

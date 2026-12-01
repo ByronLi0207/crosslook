@@ -38,10 +38,10 @@
     <h2 class="metrics-heading" id="metrics-title">False-positive risk under the null</h2>
     <p class="metrics-scope">Under the null, A and B are equally likely to win given the prior outcomes and a discordance. The horizon counts discordant pairs. Planning for a total case limit also requires a model for concordances.</p>
     <section class="metrics" aria-labelledby="metrics-title" id="metrics">
-      <div class="metric" data-policy="naive"><span class="metric-label">Repeated peeking</span><strong data-metric="naive">&mdash;</strong><span class="metric-note">Ordinary p-value at each look</span></div>
-      <div class="metric" data-policy="fixed"><span class="metric-label">Final look only</span><strong data-metric="fixed">&mdash;</strong><span class="metric-note">Same p-value, one test</span></div>
-      <div class="metric" data-policy="spending"><span class="metric-label">Alpha spending</span><strong data-metric="spending">&mdash;</strong><span class="metric-note">Prebudgeted false positives</span></div>
-      <div class="metric" data-policy="anytime"><span class="metric-label">Anytime-valid</span><strong data-metric="anytime">&mdash;</strong><span class="metric-note">E-process at each look</span></div>
+      <div class="metric" data-policy="naive"><span class="metric-label"></span><strong data-metric="naive">&mdash;</strong><span class="metric-note">Ordinary p-value at each look</span></div>
+      <div class="metric" data-policy="fixed"><span class="metric-label"></span><strong data-metric="fixed">&mdash;</strong><span class="metric-note">Same p-value, one test</span></div>
+      <div class="metric" data-policy="spending"><span class="metric-label"></span><strong data-metric="spending">&mdash;</strong><span class="metric-note">Prebudgeted false positives</span></div>
+      <div class="metric" data-policy="anytime"><span class="metric-label"></span><strong data-metric="anytime">&mdash;</strong><span class="metric-note">E-process at each look</span></div>
     </section>
 
     <section class="workspace" aria-label="Stopping rule comparison">
@@ -139,7 +139,7 @@
           <div>
             <strong>Open a paired CSV</strong>
             <p id="csv-help">Use columns <code>a,b</code> with 0 or 1 outcomes, one pair per row in observation order.</p>
-            <p class="sample-help"><a href="./example-pairs.csv" download>Download example CSV</a> or <a href="./replay-pairs.csv" download>Download crossing example</a>. On each shared case, 1 means a correct prediction and 0 means an incorrect one.</p>
+            <p class="sample-help"><a href="./example-pairs.csv" download>Download example CSV</a> or <a href="./replay-pairs.csv" download>Download crossing example</a>. On each shared case, 1 means a correct prediction and 0 means an incorrect one. When both predictions are wrong, enter <code>0,0</code>.</p>
           </div>
           <button id="select-csv" class="button secondary" type="button" aria-describedby="csv-help">Choose CSV file</button>
           <input id="csv-input" type="file" accept=".csv,text/csv" hidden>
@@ -186,9 +186,12 @@
       </div>
       <aside class="export-card" id="export">
         <h2>Take the audit with you</h2>
-        <p>Export the schedule, rejection boundaries, first-crossing probability and cumulative risk for all four rules. The export contains design results only.</p>
+        <p>The audit CSV contains design results for all four rules. The replay CSV includes the applied schedule, observed statistics and data-pair indices.</p>
         <p id="export-design" class="export-design"></p>
-        <button id="export-button" class="button secondary" type="button">Download audit CSV <span aria-hidden="true">&darr;</span></button>
+        <div class="export-actions">
+          <button id="export-button" class="button secondary" type="button">Download audit CSV <span aria-hidden="true">&darr;</span></button>
+          <button id="replay-export-button" class="button secondary" type="button">Download replay CSV <span aria-hidden="true">&darr;</span></button>
+        </div>
       </aside>
     </section>
     <noscript><p class="error">Enable JavaScript to calculate operating probabilities and replay CSV files.</p></noscript>
