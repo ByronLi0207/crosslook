@@ -22,8 +22,12 @@ test('CLI flags apply to every row and a local replay does not change the export
   const flags = ['--csv', '--horizon', '2', '--stride', '2', '--alpha', '0.5', '--alternative', '0.75'];
   const plain = run(...flags);
   assert.equal(plain.status, 0, plain.stderr);
-  assert.equal(plain.stdout.trim().split('\n').length, 5);
-  assert.match(plain.stdout, /^2,2,0\.5,0\.75,fixed,2,0,2,0\.5,0\.5,0\.625,0\.625$/m);
+  const lines = plain.stdout.trimEnd().split('\n');
+  assert.equal(lines.length, 5);
+  assert.deepEqual(lines[1].split(','), [
+    '2', '2', '0.5', '0.75', 'fixed', '2', '0', '2', '0.5', '0.5', '0.625', '0.625',
+    '0.5625', '0.0625', '0.5625', '0.0625', 'interior', 'interior', 'interior', 'interior', 'true',
+  ]);
   const withInput = run(...flags, '--pairs', input);
   assert.equal(withInput.status, 0, withInput.stderr);
   assert.equal(withInput.stdout, plain.stdout);
@@ -53,6 +57,14 @@ test('CLI replay CSV uses the bundled replay when no pair file is supplied', () 
   const result = run('--replay-csv', '--horizon', '6', '--stride', '3');
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /^6,3,0\.05,0\.6,naive,6,true,8,6,0\.03125,[^,]+,0,6,true$/m);
+});
+
+test('CLI replay CSV keeps the exact e-value at an inclusive anytime crossing', t => {
+  const input = sampleFile(t, 'a,b\n' + '0,1\n'.repeat(7));
+  const result = run('--replay-csv', '--horizon', '7', '--stride', '7', '--alpha', '0.0625', '--pairs', input);
+  assert.equal(result.status, 0, result.stderr);
+  const anytime = result.stdout.trimEnd().split('\n').at(-1).split(',');
+  assert.deepEqual(anytime.slice(4), ['anytime', '7', 'true', '7', '0', '0.015625', '16', '0', '7', 'true']);
 });
 
 test('CLI requires a choice between the two CSV exports', () => {
@@ -173,12 +185,13 @@ test('CLI displays power that rounds to one as near certainty while preserving n
   }
   const csv = run('--csv', ...flags);
   assert.equal(csv.status, 0, csv.stderr);
-  const finalRows = csv.stdout.trimEnd().split('\n').slice(1).map(line => line.split(','))
-    .filter(fields => fields[5] === '1000');
+  const [header, ...lines] = csv.stdout.trimEnd().split('\n');
+  const column = header.split(',');
+  const finalRows = lines.map(line => line.split(',')).filter(fields => fields[5] === '1000');
   assert.equal(finalRows.length, 4);
   for (const row of finalRows) {
-    assert.equal(row.length, 12);
-    assert.equal(row[11], '1');
+    assert.equal(row[column.indexOf('alt_cumulative')], '1');
+    assert.equal(row[column.indexOf('alt_endpoint')], 'interior');
   }
   const certain = run('--horizon', '9', '--alternative', '1');
   assert.equal(certain.status, 0, certain.stderr);

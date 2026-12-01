@@ -173,11 +173,15 @@ export function exactPValue(n, aWins) {
   return Math.min(1, Number(2n * tail) / 2 ** n);
 }
 
-export function logEValue(n, aWins) {
+function mixtureEValue(n, aWins) {
   countInRange('Discordances', n, 0, MAX_HORIZON);
   countInRange('A wins', aWins, 0, n);
   const denominator = BigInt(n + 1) * binomial(n, aWins);
-  return Math.log(2 ** n / Number(denominator));
+  return 2 ** n / Number(denominator);
+}
+
+export function logEValue(n, aWins) {
+  return Math.log(mixtureEValue(n, aWins));
 }
 
 function advanceCounts(previous) {
@@ -234,7 +238,7 @@ function spendingCutoff(counts, allowance, budgetDenominator) {
   return cutoff;
 }
 
-function recordLook(state, n, cutoff, pathCount, deterministicAlternative) {
+function recordLook(state, n, cutoff, pathCount, nullCountCeiling, deterministicAlternative) {
   let firstCount = 0n;
   // Preserve the two-sided sum's order for the existing CSV values.
   let firstWeight = 0;
@@ -281,6 +285,7 @@ function recordLook(state, n, cutoff, pathCount, deterministicAlternative) {
     nullFirst: Number(firstCount) / totalPaths,
     nullCumulative: Number(state.removed) / totalPaths,
     nullEndpoint,
+    fitsCeiling: state.removed <= nullCountCeiling,
     altFirst: Math.min(1, firstWeight),
     altCumulative: Math.min(1, state.power),
     altFirstA: Math.min(1, firstA),
@@ -328,10 +333,12 @@ export function audit(options) {
       allowance * BigInt(n) - states.spending.removed * spendDenominator,
       spendDenominator,
     );
-    recordLook(states.fixed, n, n === horizon ? raw : -1, pathCount, deterministicAlternative);
-    recordLook(states.naive, n, raw, pathCount, deterministicAlternative);
-    recordLook(states.spending, n, spending, pathCount, deterministicAlternative);
-    recordLook(states.anytime, n, anytime, pathCount, deterministicAlternative);
+    // The rejected path count is an integer, so the floor preserves inclusive equality.
+    const nullCountCeiling = allowance / alphaDenominator;
+    const cutoffs = { fixed: n === horizon ? raw : -1, naive: raw, spending, anytime };
+    for (const name of POLICY_NAMES) {
+      recordLook(states[name], n, cutoffs[name], pathCount, nullCountCeiling, deterministicAlternative);
+    }
   }
 
   const policies = Object.fromEntries(POLICY_NAMES.map(name => {
@@ -341,6 +348,7 @@ export function audit(options) {
       rows,
       nullRisk: final.nullCumulative,
       nullEndpoint: final.nullEndpoint,
+      fitsCeiling: final.fitsCeiling,
       power: final.altCumulative,
       powerA: final.altCumulativeA,
       powerB: final.altCumulativeB,
@@ -414,10 +422,12 @@ export function replay(pairs, result) {
     if (discordant !== looks[lookIndex]) continue;
 
     const point = { n: discordant, pairIndex: index + 1, aWins };
+    const eValue = mixtureEValue(discordant, aWins);
     rows.push({
       ...point,
       pValue: exactPValue(discordant, aWins),
-      logEValue: logEValue(discordant, aWins),
+      eValue,
+      logEValue: Math.log(eValue),
     });
     for (const name of POLICY_NAMES) {
       const boundary = policies[name].rows[lookIndex];
@@ -454,15 +464,22 @@ function csvSettings({ horizon, stride, alpha, alternative }) {
 }
 
 export function auditCsv({ config, policies }) {
-  const lines = [
-    'horizon,stride,alpha,alternative,policy,discordances,lower_a_wins,upper_a_wins,null_first,null_cumulative,alt_first,alt_cumulative',
-  ];
+  const header = [
+    'horizon,stride,alpha,alternative,policy,discordances,lower_a_wins,upper_a_wins',
+    'null_first,null_cumulative,alt_first,alt_cumulative',
+    'alt_first_a,alt_first_b,alt_cumulative_a,alt_cumulative_b',
+    'null_endpoint,alt_endpoint,alt_endpoint_a,alt_endpoint_b,fits_ceiling',
+  ].join(',');
+  const lines = [header];
   const settings = csvSettings(config);
   for (const name of POLICY_NAMES) {
     for (const row of policies[name].rows) {
       lines.push([
         ...settings, name, row.n, row.lower, row.upper,
         row.nullFirst, row.nullCumulative, row.altFirst, row.altCumulative,
+        row.altFirstA, row.altFirstB, row.altCumulativeA, row.altCumulativeB,
+        row.nullEndpoint, row.altEndpoints.total, row.altEndpoints.a, row.altEndpoints.b,
+        row.fitsCeiling,
       ].join(','));
     }
   }
@@ -480,7 +497,7 @@ export function replayCsv({ config, policies }, observed) {
       const look = observed.rows[index];
       lines.push([
         ...settings, name, boundary.n, look !== undefined, look?.pairIndex, look?.aWins, look?.pValue,
-        look ? Math.exp(look.logEValue) : null,
+        look?.eValue,
         boundary.lower, boundary.upper, look ? first?.n === boundary.n : null,
       ].join(','));
     }

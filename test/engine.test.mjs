@@ -158,6 +158,18 @@ test('decimal scaling preserves precision through shifts and bounds input size',
   }
 });
 
+test('the cumulative null ceiling compares exact counts and includes equality', () => {
+  for (const [alpha, fitsCeiling] of [
+    ['0.054687499999999999', false], ['0.0546875', true], ['0.054687500000000001', true],
+  ]) {
+    const { policies: { naive } } = audit({ horizon: 9, stride: 1, alpha });
+    assert.equal(naive.nullRisk, 0.0546875);
+    assert.equal(naive.rows[7].fitsCeiling, true);
+    assert.equal(naive.rows[8].fitsCeiling, fitsCeiling);
+    assert.equal(naive.fitsCeiling, fitsCeiling);
+  }
+});
+
 test('a tiny positive first crossing equals the mass of two unanimous paths', () => {
   const { policies } = audit({ horizon: 100, stride: 100, alpha: '2e-30', alternative: 0.5 });
   for (const name of ['fixed', 'naive', 'spending']) {
@@ -333,13 +345,31 @@ test('constructed demo exposes transient repeated significance only', () => {
   assert.equal(observed.firstCrossings.anytime, null);
 });
 
-test('audit export provides every policy, provenance and unrounded numeric values', () => {
+test('audit export appends directional probabilities and cumulative endpoint flags', () => {
   const result = audit({ ...DEFAULT_CONFIG, horizon: 12, stride: 5 });
   const [header, ...rows] = auditCsv(result).trimEnd().split('\n');
-  assert.match(header, /horizon,stride,alpha,alternative/);
-  assert.match(header, /null_first,null_cumulative,alt_first,alt_cumulative/);
+  assert.deepEqual(header.split(','), [
+    'horizon', 'stride', 'alpha', 'alternative', 'policy', 'discordances', 'lower_a_wins',
+    'upper_a_wins', 'null_first', 'null_cumulative', 'alt_first', 'alt_cumulative',
+    'alt_first_a', 'alt_first_b', 'alt_cumulative_a', 'alt_cumulative_b',
+    'null_endpoint', 'alt_endpoint', 'alt_endpoint_a', 'alt_endpoint_b', 'fits_ceiling',
+  ]);
   assert.equal(rows.length, 12);
+  assert.ok(rows.every(row => row.split(',').length === 21));
   assert.match(rows.at(-1), /^12,5,0\.05,0\.6,anytime,12,/);
   const tinyAlpha = auditCsv(audit({ horizon: 1, alpha: 1e-7 }));
   assert.equal(tinyAlpha.split('\n')[1].split(',')[2], '0.0000001');
+
+  const csv = options => auditCsv(audit(options)).trimEnd().split('\n').slice(1).map(line => line.split(','));
+  const naive = csv({ horizon: 3, stride: 1, alpha: 0.5, alternative: 0.75 }).filter(row => row[4] === 'naive');
+  assert.deepEqual(naive[1].slice(12), ['0.5625', '0.0625', '0.5625', '0.0625', ...Array(4).fill('interior'), 'true']);
+  assert.deepEqual(naive[2].slice(12), ['0', '0', '0.5625', '0.0625', ...Array(4).fill('interior'), 'true']);
+  const underflow = csv({ horizon: 9, stride: 9, alternative: '1e-400' })[0];
+  assert.deepEqual(underflow.slice(12), ['0', '1', '0', '1', ...Array(4).fill('interior'), 'true']);
+  const deterministic = csv({ horizon: 9, stride: 9, alternative: 0 })[0];
+  assert.deepEqual(deterministic.slice(12), ['0', '1', '0', '1', 'interior', 'one', 'zero', 'one', 'true']);
+  const aboveCeiling = csv({ horizon: 9, stride: 1, alpha: '0.054687499999999999' })
+    .find(row => row[4] === 'naive' && row[5] === '9');
+  assert.equal(aboveCeiling[9], '0.0546875');
+  assert.equal(aboveCeiling.at(-1), 'false');
 });

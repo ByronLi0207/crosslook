@@ -20,3 +20,10 @@ test('the crossing example preserves original rows and separates observed from m
     anytime: null,
   });
 });
+
+test('seven unanimous B wins reach the anytime boundary with an e-value of 16', () => {
+  const result = audit({ horizon: 7, stride: 7, alpha: '0.0625' });
+  const observed = replay(Array.from({ length: 7 }, () => [0, 1]), result);
+  assert.equal(observed.rows[0].eValue, 16);
+  assert.deepEqual(observed.firstCrossings.anytime, { n: 7, pairIndex: 7, aWins: 0 });
+});
