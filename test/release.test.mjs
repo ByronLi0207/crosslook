@@ -57,7 +57,7 @@ function fixture(t) {
     cwd,
     git,
     write: (path, contents) => writeFileSync(join(cwd, path), contents),
-    commit: (message, name = '{{AUTHOR}}', email = ['noreply', 'example.com'].join('@')) => {
+    commit: (message, name = 'ByronLi0207', email = ['noreply', 'example.com'].join('@')) => {
       git('add', '--all');
       git('-c', `user.name=${name}`, '-c', `user.email=${email}`,
         '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=scripts',
@@ -106,7 +106,7 @@ test('strict release scans require full history and contributor scans allow shal
 test('release scans cover Git refs and reachable annotated tags with redacted diagnostics', t => {
   const { git, commit, scan } = fixture(t);
   const placeholderEmail = ['noreply', 'example.com'].join('@');
-  const tag = (name, message, target = 'HEAD', author = '{{AUTHOR}}', email = placeholderEmail) => {
+  const tag = (name, message, target = 'HEAD', author = 'ByronLi0207', email = placeholderEmail) => {
     git('-c', `user.name=${author}`, '-c', `user.email=${email}`, '-c', 'tag.gpgsign=false',
       'tag', '-a', '-m', message, name, target);
   };

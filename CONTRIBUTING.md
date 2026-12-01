@@ -69,7 +69,7 @@ text-pattern checks.
 The static site lives under `docs/` and uses relative asset links. In a published
 GitHub repository, select **Deploy from a branch** in **Settings → Pages** and
 choose **main** and **/docs**. For a repository named `crosslook`, the project
-URL is `https://{{GITHUB_USER}}.github.io/crosslook/`, with `method.html` and the
+URL is `https://ByronLi0207.github.io/crosslook/`, with `method.html` and the
 `#crossing-example-button` fragment available under that project path. Verify
 the deployed audit and method before linking to them from the README. Keep
 approved attribution consistent across the README, CITATION.cff, and LICENSE.

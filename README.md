@@ -198,7 +198,7 @@ The script checks the installed gsDesign version before it runs. It compares eac
 
 ## Citation and license
 
-Cite **{{AUTHOR}} (2026). Crosslook (version 0.1.0) [Computer software].** See [CITATION.cff](CITATION.cff) for citation metadata. Distributed under the [MIT License](LICENSE).
+Cite **ByronLi0207 (2026). Crosslook (version 0.1.0) [Computer software].** See [CITATION.cff](CITATION.cff) for citation metadata. Distributed under the [MIT License](LICENSE).
 
 ## Development note
 

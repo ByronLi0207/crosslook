@@ -175,7 +175,7 @@ function scanAnnotatedTag(id, contributor) {
 
   const tagger = headers.find(line => line.startsWith('tagger '));
   const identity = tagger?.slice(7).replace(/ -?\d+ [+-]\d{4}$/, '') ?? '';
-  if (identity !== `{{AUTHOR}} <${placeholderEmail}>`) totals.taggerIdentities++;
+  if (identity !== `ByronLi0207 <${placeholderEmail}>`) totals.taggerIdentities++;
   scan('an annotated tag identity', identity, true);
 }
 
@@ -210,7 +210,7 @@ function scanHistory(contributor) {
   if (!contributor) {
     const identities = git(['log', '--all', '--format=%an%x09%ae%x09%cn%x09%ce']).trim()
       .split('\n').filter(Boolean);
-    const allowed = ['{{AUTHOR}}', placeholderEmail, '{{AUTHOR}}', placeholderEmail].join('\t');
+    const allowed = ['ByronLi0207', placeholderEmail, 'ByronLi0207', placeholderEmail].join('\t');
     totals.identities = identities.filter(identity => identity !== allowed).length;
     scan('commit identities', identities.join('\n'), true);
   }
