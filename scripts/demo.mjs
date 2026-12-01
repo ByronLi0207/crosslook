@@ -60,8 +60,10 @@ function printAudit(result) {
   console.log(`Target ${percentLabel(alpha)}; ${lookCount} ${lookLabel} through ${horizon} discordances.`);
   console.log(`${' '.repeat(policyColumnWidth)}False positive   Power at q=${decimalLabel(alternative)}`);
   for (const [key, label] of Object.entries(POLICY_LABELS)) {
-    const { nullRisk, power } = result.policies[key];
-    console.log(label.padEnd(policyColumnWidth) + formatProbability(nullRisk).padStart(14) + formatProbability(power).padStart(17));
+    const { nullRisk, nullEndpoint, power, powerEndpoints } = result.policies[key];
+    const riskLabel = formatProbability(nullRisk, nullEndpoint);
+    const powerLabel = formatProbability(power, powerEndpoints.total);
+    console.log(label.padEnd(policyColumnWidth) + riskLabel.padStart(14) + powerLabel.padStart(17));
   }
   console.log('q is the A-win probability among discordances. Power includes rejection in either direction, and rules can have different attained false-positive rates.');
 }

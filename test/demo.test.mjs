@@ -164,6 +164,27 @@ test('CLI distinguishes tiny positive probabilities from zero', () => {
   assert.equal(Number(fixed[9]), 2 ** -16);
 });
 
+test('CLI displays power that rounds to one as near certainty while preserving numeric CSV', () => {
+  const flags = ['--horizon', '1000', '--stride', '1', '--alternative', '0.8'];
+  const result = run(...flags);
+  assert.equal(result.status, 0, result.stderr);
+  for (const policy of ['Final look only', 'Repeated peeking', 'Alpha spending', 'Anytime-valid']) {
+    assert.match(result.stdout, new RegExp(`^${policy} +[0-9.]+% +>99\\.99%$`, 'm'));
+  }
+  const csv = run('--csv', ...flags);
+  assert.equal(csv.status, 0, csv.stderr);
+  const finalRows = csv.stdout.trimEnd().split('\n').slice(1).map(line => line.split(','))
+    .filter(fields => fields[5] === '1000');
+  assert.equal(finalRows.length, 4);
+  for (const row of finalRows) {
+    assert.equal(row.length, 12);
+    assert.equal(row[11], '1');
+  }
+  const certain = run('--horizon', '9', '--alternative', '1');
+  assert.equal(certain.status, 0, certain.stderr);
+  assert.match(certain.stdout, /^Final look only +[0-9.]+% +100\.00%$/m);
+});
+
 test('CLI preserves the precise alternative in labels and CSV and warns on rounding', () => {
   const exact = '0.999999999999999999';
   const options = ['--horizon', '9', '--alternative', exact];

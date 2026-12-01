@@ -113,9 +113,9 @@ export function alternativeWeightNotice(value) {
   return '';
 }
 
-export function formatProbability(value) {
-  if (value > 0 && value < 0.0001) return '<0.01%';
-  if (value < 1 && value > 0.9999) return '>99.99%';
+export function formatProbability(value, endpoint) {
+  if (value < 0.0001 && (value > 0 || endpoint === 'interior')) return '<0.01%';
+  if (value > 0.9999 && (value < 1 || endpoint === 'interior')) return '>99.99%';
   return probabilityPercent.format(value);
 }
 
@@ -234,17 +234,22 @@ function spendingCutoff(counts, allowance, budgetDenominator) {
   return cutoff;
 }
 
-function recordLook(state, n, cutoff) {
+function recordLook(state, n, cutoff, pathCount, deterministicAlternative) {
   let firstCount = 0n;
+  // Preserve the two-sided sum's order for the existing CSV values.
   let firstWeight = 0;
+  let firstA = 0;
+  let firstB = 0;
   for (let k = 0; k <= cutoff; k++) {
     const mirror = n - k;
     firstCount += state.counts[k];
+    firstB += state.weights[k];
     firstWeight += state.weights[k];
     state.counts[k] = 0n;
     state.weights[k] = 0;
     if (k !== mirror) {
       firstCount += state.counts[mirror];
+      firstA += state.weights[mirror];
       firstWeight += state.weights[mirror];
       state.counts[mirror] = 0n;
       state.weights[mirror] = 0;
@@ -252,28 +257,52 @@ function recordLook(state, n, cutoff) {
   }
   state.removed += firstCount;
   state.power += firstWeight;
-  const totalPaths = 2 ** n;
+  state.powerA += firstA;
+  state.powerB += firstB;
+  let nullEndpoint = 'interior';
+  if (state.removed === 0n) nullEndpoint = 'zero';
+  else if (state.removed === pathCount) nullEndpoint = 'one';
+
+  // An interior decimal q gives positive probability to every path. Symmetric,
+  // disjoint tails make both directions possible whenever either can cross.
+  const directionalEndpoint = nullEndpoint === 'zero' ? 'zero' : 'interior';
+  const altEndpoints = deterministicAlternative
+    ? {
+        total: state.power === 1 ? 'one' : 'zero',
+        a: state.powerA === 1 ? 'one' : 'zero',
+        b: state.powerB === 1 ? 'one' : 'zero',
+      }
+    : { total: nullEndpoint, a: directionalEndpoint, b: directionalEndpoint };
+  const totalPaths = Number(pathCount);
   state.rows.push({
     n,
     lower: cutoff < 0 ? null : cutoff,
     upper: cutoff < 0 ? null : n - cutoff,
     nullFirst: Number(firstCount) / totalPaths,
     nullCumulative: Number(state.removed) / totalPaths,
+    nullEndpoint,
     altFirst: Math.min(1, firstWeight),
     altCumulative: Math.min(1, state.power),
+    altFirstA: Math.min(1, firstA),
+    altFirstB: Math.min(1, firstB),
+    altCumulativeA: Math.min(1, state.powerA),
+    altCumulativeB: Math.min(1, state.powerB),
+    altEndpoints,
   });
 }
 
 export function audit(options) {
   const config = validatedConfig(options);
   const { horizon, stride, alpha, alternative } = config;
-  const { win, loss } = alternativeWeights(scaleDecimal(alternative));
+  const alternativeText = scaleDecimal(alternative);
+  const { win, loss } = alternativeWeights(alternativeText);
+  const deterministicAlternative = alternativeText === '0' || alternativeText === '1';
   const alphaDigits = scaleDecimal(alpha).slice(2);
   const alphaNumerator = BigInt(alphaDigits);
   const alphaDenominator = 10n ** BigInt(alphaDigits.length);
   const spendDenominator = alphaDenominator * BigInt(horizon);
   const states = Object.fromEntries(POLICY_NAMES.map(name => [
-    name, { counts: [1n], weights: [1], removed: 0n, power: 0, rows: [] },
+    name, { counts: [1n], weights: [1], removed: 0n, power: 0, powerA: 0, powerB: 0, rows: [] },
   ]));
   const looks = [];
   let choose = [1n];
@@ -299,16 +328,24 @@ export function audit(options) {
       allowance * BigInt(n) - states.spending.removed * spendDenominator,
       spendDenominator,
     );
-    recordLook(states.fixed, n, n === horizon ? raw : -1);
-    recordLook(states.naive, n, raw);
-    recordLook(states.spending, n, spending);
-    recordLook(states.anytime, n, anytime);
+    recordLook(states.fixed, n, n === horizon ? raw : -1, pathCount, deterministicAlternative);
+    recordLook(states.naive, n, raw, pathCount, deterministicAlternative);
+    recordLook(states.spending, n, spending, pathCount, deterministicAlternative);
+    recordLook(states.anytime, n, anytime, pathCount, deterministicAlternative);
   }
 
   const policies = Object.fromEntries(POLICY_NAMES.map(name => {
     const { rows } = states[name];
     const final = rows.at(-1);
-    return [name, { rows, nullRisk: final.nullCumulative, power: final.altCumulative }];
+    return [name, {
+      rows,
+      nullRisk: final.nullCumulative,
+      nullEndpoint: final.nullEndpoint,
+      power: final.altCumulative,
+      powerA: final.altCumulativeA,
+      powerB: final.altCumulativeB,
+      powerEndpoints: final.altEndpoints,
+    }];
   }));
   return { config, looks, policies };
 }

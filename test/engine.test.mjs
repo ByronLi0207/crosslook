@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  alternativeWeightNotice, audit, auditCsv, DEFAULT_CONFIG, demoPairs, exactPValue, logEValue,
+  alternativeWeightNotice, audit, auditCsv, DEFAULT_CONFIG, demoPairs, exactPValue, formatProbability, logEValue,
   MAX_PAIRS, parseAlternativeDecimal, parseAlternativeRate, parsePairsCsv, replay, scaleDecimal,
 } from '../docs/engine.mjs';
 
@@ -67,6 +67,8 @@ test('enumerating all short paths agrees for four rules with an off-stride final
 
   for (const [name, policy] of Object.entries(policies)) {
     let survivors = paths;
+    let cumulativeA = 0;
+    let cumulativeB = 0;
     for (const [index, n] of [4, 7].entries()) {
       const score = path => Math.min(path.wins[n], n - path.wins[n]);
       let cutoff = -1;
@@ -98,7 +100,19 @@ test('enumerating all short paths agrees for four rules with an off-stride final
       assert.equal(row.nullCumulative, 1 - survivors.length / paths.length, label);
       assert.equal(row.altFirst, hits.reduce((sum, path) => sum + path.probability, 0), label);
       assert.equal(row.altCumulative, 1 - survivors.reduce((sum, path) => sum + path.probability, 0), label);
+      const firstA = hits.filter(path => path.wins[n] > n / 2).reduce((sum, path) => sum + path.probability, 0);
+      const firstB = hits.filter(path => path.wins[n] < n / 2).reduce((sum, path) => sum + path.probability, 0);
+      cumulativeA += firstA;
+      cumulativeB += firstB;
+      assert.equal(row.altFirstA, firstA, label);
+      assert.equal(row.altFirstB, firstB, label);
+      assert.equal(row.altCumulativeA, cumulativeA, label);
+      assert.equal(row.altCumulativeB, cumulativeB, label);
+      assert.equal(row.altFirstA + row.altFirstB, row.altFirst, label);
+      assert.equal(row.altCumulativeA + row.altCumulativeB, row.altCumulative, label);
     }
+    assert.equal(policy.powerA, cumulativeA, name);
+    assert.equal(policy.powerB, cumulativeB, name);
   }
 });
 
@@ -181,6 +195,25 @@ test('single endpoint policies agree where expected and power is symmetric', () 
   }
 });
 
+test('complementing the alternative exchanges directional first-crossing probabilities', () => {
+  const config = { horizon: 39, stride: 4, alpha: 0.15, alternative: '0.73' };
+  const { policies } = audit(config);
+  const mirror = audit({ ...config, alternative: '0.27' });
+  for (const [name, policy] of Object.entries(policies)) {
+    const mirrored = mirror.policies[name];
+    for (const [index, row] of policy.rows.entries()) {
+      const other = mirrored.rows[index];
+      close(row.altFirstA, other.altFirstB);
+      close(row.altFirstB, other.altFirstA);
+      close(row.altCumulativeA, other.altCumulativeB);
+      close(row.altCumulativeB, other.altCumulativeA);
+    }
+    close(policy.powerA + policy.powerB, policy.power);
+    close(policy.powerA, mirrored.powerB);
+    close(policy.powerB, mirrored.powerA);
+  }
+});
+
 test('extreme alternative and maximum horizon keep nonnegative finite results', () => {
   const config = { horizon: 1000, stride: 3, alpha: 0.05, alternative: 1 };
   const result = audit(config);
@@ -189,9 +222,51 @@ test('extreme alternative and maximum horizon keep nonnegative finite results', 
     assert.ok(policy.nullRisk >= 0 && policy.nullRisk <= 1);
     assert.equal(policy.power, 1);
     assert.equal(policy.rows.reduce((sum, row) => sum + row.altFirst, 0), 1);
+    assert.deepEqual(policy.powerEndpoints, { total: 'one', a: 'one', b: 'zero' });
+    assert.equal(formatProbability(policy.power, policy.powerEndpoints.total), '100.00%');
+    assert.equal(formatProbability(policy.powerB, policy.powerEndpoints.b), '0.00%');
   }
   assert.equal(exactPValue(1000, 1000), 2 ** -999);
   assert.ok(Number.isFinite(logEValue(1000, 500)));
+});
+
+test('maximum-horizon power can round to one while a positive-probability path survives', () => {
+  const horizon = 1000;
+  const result = audit({ horizon, stride: 1, alpha: 0.05, alternative: 0.8 });
+  const alternatingPairs = Array.from({ length: horizon }, (_, index) => index % 2 === 0 ? [1, 0] : [0, 1]);
+  const observed = replay(alternatingPairs, result);
+  assert.equal(observed.monitored, horizon);
+  for (const [name, policy] of Object.entries(result.policies)) {
+    assert.equal(observed.firstCrossings[name], null, name);
+    assert.equal(policy.power, 1, name);
+    assert.equal(policy.rows.at(-1).altEndpoints.total, 'interior', name);
+    assert.equal(formatProbability(policy.power, policy.powerEndpoints.total), '>99.99%', name);
+  }
+});
+
+test('rounded null risk uses the exact survivor count to distinguish certainty', () => {
+  const { policies: { naive } } = audit({ horizon: 128, stride: 1, alpha: 0.99999 });
+  assert.equal(naive.nullRisk, 1);
+  assert.equal(naive.rows.at(-1).nullEndpoint, 'interior');
+  assert.equal(formatProbability(naive.nullRisk, naive.nullEndpoint), '>99.99%');
+});
+
+test('an interior alternative can underflow in one direction without making that crossing impossible', () => {
+  const config = { horizon: 9, stride: 9, alpha: 0.05 };
+  const interior = audit({ ...config, alternative: '1e-400' });
+  const zero = audit({ ...config, alternative: 0 });
+  for (const [name, policy] of Object.entries(interior.policies)) {
+    assert.equal(policy.powerA, 0, name);
+    assert.deepEqual(policy.powerEndpoints, { total: 'interior', a: 'interior', b: 'interior' }, name);
+    assert.equal(formatProbability(policy.powerA, policy.powerEndpoints.a), '<0.01%', name);
+    assert.equal(formatProbability(policy.powerB, policy.powerEndpoints.b), '>99.99%', name);
+    assert.deepEqual(zero.policies[name].powerEndpoints, { total: 'one', a: 'zero', b: 'one' }, name);
+  }
+  const impossible = audit({ ...config, horizon: 1, alternative: 0.8 });
+  for (const [name, policy] of Object.entries(impossible.policies)) {
+    assert.deepEqual(policy.powerEndpoints, { total: 'zero', a: 'zero', b: 'zero' }, name);
+    assert.equal(formatProbability(policy.power, policy.powerEndpoints.total), '0.00%', name);
+  }
 });
 
 test('configuration and counts reject invalid values', () => {
