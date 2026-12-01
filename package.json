@@ -1,0 +1,15 @@
+{
+  "name": "crosslook",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Audit optional stopping for paired binary experiments.",
+  "type": "module",
+  "license": "MIT",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node scripts/serve.mjs",
+    "test": "node --test",
+    "demo": "node scripts/demo.mjs",
+    "check:release": "node scripts/check-release.mjs"
+  }
+}
