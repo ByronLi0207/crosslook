@@ -3,23 +3,10 @@ import {
   MAX_PAIRS, noCrossingStatus, parseAlternativeDecimal, parseWholeNumber, POLICY_LABELS,
   replay, replayCsv, scaleDecimal,
 } from './engine.mjs';
+import { renderChart } from './chart.mjs';
 
-const plotOrder = ['fixed', 'anytime', 'spending', 'naive'];
-const policyColors = {
-  naive: '#b93d29',
-  fixed: '#586573',
-  spending: '#087066',
-  anytime: '#3655a4',
-};
-const policyDashes = {
-  naive: [],
-  fixed: [6, 4],
-  spending: [2, 3],
-  anytime: [9, 4],
-};
 const policyKeys = ['naive', ...Object.keys(POLICY_LABELS).filter(key => key !== 'naive')];
 const number = new Intl.NumberFormat('en-US');
-const axisPercent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 2 });
 const statistic = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 6 });
 const PAGE_SIZE = 12;
 const MAX_CSV_BYTES = 4 * 1024 * 1024;
@@ -28,15 +15,18 @@ const CROSSING_DESIGN = { ...DEFAULT_CONFIG, horizon: 10, stride: 2 };
 
 const byId = (id) => document.getElementById(id);
 const designForm = byId('design-form');
+const designFields = [...designForm.querySelectorAll('input')];
 const slider = byId('look-slider');
+const chartJump = byId('chart-jump');
+const replayJump = byId('replay-jump');
+const undoButton = byId('undo-preset');
 const chart = byId('risk-chart');
-const context = chart.getContext('2d');
 const fileInput = byId('csv-input');
 const legendRows = byId('chart-legend-rows');
 const legendCells = {};
 const analysisButtons = [
   designForm.querySelector('button[type="submit"]'), byId('select-csv'),
-  byId('demo-button'), byId('crossing-example-button'),
+  byId('demo-button'), byId('crossing-example-button'), byId('restore-synthetic-button'), undoButton,
 ];
 
 let currentAudit;
@@ -51,6 +41,7 @@ let analysisPending = false;
 let worker;
 let analysisId = 0;
 let invalidDesignInput;
+let undoState;
 
 function element(tag, content, className) {
   const node = document.createElement(tag);
@@ -83,18 +74,25 @@ function createLegend() {
     const risk = element('td');
     risk.dataset.lookRisk = key;
     const power = element('td');
-    power.dataset.lookPower = key;
+    const total = element('span');
+    total.dataset.lookPower = key;
+    const directions = element('div', undefined, 'power-directions');
+    const aWins = element('span');
+    const bWins = element('span');
+    aWins.dataset.lookPowerA = key;
+    bWins.dataset.lookPowerB = key;
+    const favorA = element('span', 'A-favoring ');
+    const favorB = element('span', 'B-favoring ');
+    favorA.append(aWins);
+    favorB.append(bWins);
+    directions.append(favorA, favorB);
+    power.append(total, directions);
     const cutoff = element('td');
     cutoff.dataset.lookCutoff = key;
-    legendCells[key] = { risk, power, cutoff };
+    legendCells[key] = { risk, power, total, aWins, bWins, cutoff };
     row.append(heading, risk, power, cutoff);
     legendRows.append(row);
   }
-}
-
-function selectedProbability(key) {
-  const row = currentAudit.policies[key].rows[selectedIndex];
-  return scenario === 'null' ? row.nullCumulative : row.altCumulative;
 }
 
 function describeScenario() {
@@ -114,154 +112,45 @@ function updateInspection(index) {
   const look = currentAudit.looks[index];
   slider.value = String(index);
   slider.setAttribute('aria-valuetext', `${number.format(look)} discordant pairs`);
+  chartJump.value = String(look);
+  clearLookError(chartJump);
   byId('look-number').textContent = number.format(look);
   byId('selected-look-caption').textContent = `Cumulative probabilities at selected look (${number.format(look)} discordant pairs)`;
   const readout = [];
   for (const key of policyKeys) {
-    const { nullCumulative, altCumulative, lower, upper } = currentAudit.policies[key].rows[index];
-    const { risk, power, cutoff } = legendCells[key];
-    risk.textContent = formatProbability(nullCumulative);
-    power.textContent = formatProbability(altCumulative);
+    const { nullCumulative, nullEndpoint, altCumulative, altCumulativeA, altCumulativeB, altEndpoints, lower, upper } = currentAudit.policies[key].rows[index];
+    const { risk, total, aWins, bWins, cutoff } = legendCells[key];
+    risk.textContent = formatProbability(nullCumulative, nullEndpoint);
+    total.textContent = formatProbability(altCumulative, altEndpoints.total);
+    aWins.textContent = formatProbability(altCumulativeA, altEndpoints.a);
+    bWins.textContent = formatProbability(altCumulativeB, altEndpoints.b);
     cutoff.textContent = lower === null ? 'No rejection boundary' : formatCutoffs(lower, upper);
-    readout.push(`${POLICY_LABELS[key]} ${scenario === 'null' ? risk.textContent : power.textContent}`);
+    readout.push(`${POLICY_LABELS[key]} ${scenario === 'null' ? risk.textContent : total.textContent}`);
   }
   byId('chart-summary').textContent = `Through ${number.format(look)} discordant pairs under the ${scenario === 'null' ? 'null' : 'alternative'}, ${readout.join(', ')}.`;
   drawChart();
 }
 
-function yAxis() {
-  const values = Object.values(currentAudit.policies);
-  const max = scenario === 'null'
-    ? Math.max(Number(currentAudit.config.alpha), ...values.map((policy) => policy.nullRisk))
-    : Math.max(0.05, ...values.map((policy) => policy.power));
-  const steps = [0.01, 0.02, 0.025, 0.05, 0.1, 0.2, 0.25];
-  const step = steps.find((value) => value >= max / 5) ?? steps.at(-1);
-  return { step, top: Math.min(1, Math.ceil(max / step + 1e-9) * step) };
-}
-
 function drawChart() {
-  if (!context || !currentAudit) return;
-  const width = chart.clientWidth;
-  const height = chart.clientHeight;
-  if (!width || !height) return;
-
-  const scale = window.devicePixelRatio || 1;
-  const pixelWidth = Math.round(width * scale);
-  const pixelHeight = Math.round(height * scale);
-  if (chart.width !== pixelWidth || chart.height !== pixelHeight) {
-    chart.width = pixelWidth;
-    chart.height = pixelHeight;
-  }
-  context.setTransform(scale, 0, 0, scale, 0, 0);
-  context.clearRect(0, 0, width, height);
-
-  const { horizon, alpha } = currentAudit.config;
-  const { step, top } = yAxis();
-  const left = 43;
-  const right = width - 19;
-  const ceiling = 12;
-  const floor = height - 41;
-  const x = (look) => left + look / horizon * (right - left);
-  const y = (value) => floor - value / top * (floor - ceiling);
-  plot = { left, right, horizon };
-
-  context.font = '11px system-ui, sans-serif';
-  context.fillStyle = '#516164';
-  context.textAlign = 'right';
-  context.textBaseline = 'middle';
-  context.lineWidth = 1;
-  for (let tick = 0; tick <= Math.round(top / step); tick += 1) {
-    const value = tick * step;
-    const rowY = y(value);
-    context.strokeStyle = tick === 0 ? '#8a9791' : '#e1e5dc';
-    context.beginPath();
-    context.moveTo(left, rowY);
-    context.lineTo(right, rowY);
-    context.stroke();
-    context.fillText(axisPercent.format(value), left - 7, rowY);
-  }
-
-  const tickCount = Math.min(horizon, width < 385 ? 4 : 5);
-  const roughXStep = horizon / tickCount;
-  const decimalUnit = 10 ** Math.floor(Math.log10(roughXStep));
-  const xStep = ([1, 2, 2.5, 5, 10].find((value) => value * decimalUnit >= roughXStep) ?? 10) * decimalUnit;
-  const ticks = [0];
-  for (let n = xStep; n < horizon; n += xStep) {
-    if (Number.isInteger(n) && right - x(n) >= 25) ticks.push(n);
-  }
-  ticks.push(horizon);
-  context.textAlign = 'center';
-  for (const n of ticks) context.fillText(number.format(n), x(n), floor + 12);
-  context.fillText('Discordant pairs', (left + right) / 2, height - 7);
-
-  if (scenario === 'null') {
-    const targetY = y(Number(alpha));
-    context.strokeStyle = '#8e7751';
-    context.setLineDash([3, 4]);
-    context.beginPath();
-    context.moveTo(left, targetY);
-    context.lineTo(right, targetY);
-    context.stroke();
-    context.setLineDash([]);
-    const exactLabel = `${formatAppliedPercent(alpha)} target`;
-    const label = context.measureText(exactLabel).width <= right - left - 14 ? exactLabel : 'Target';
-    const labelY = targetY - ceiling >= 17 ? targetY - 10 : targetY + 10;
-    context.fillStyle = '#fffef9';
-    context.fillRect(left + 5, labelY - 7, context.measureText(label).width + 5, 14);
-    context.fillStyle = '#775d36';
-    context.textAlign = 'left';
-    context.fillText(label, left + 7, labelY);
-  }
-
-  context.lineJoin = 'round';
-  for (const key of plotOrder) {
-    const rows = currentAudit.policies[key].rows;
-    context.strokeStyle = policyColors[key];
-    context.lineWidth = key === 'naive' ? 2.6 : 2;
-    context.setLineDash(policyDashes[key]);
-    context.beginPath();
-    context.moveTo(left, floor);
-    let previous = floor;
-    for (const row of rows) {
-      const rowX = x(row.n);
-      const rowY = y(scenario === 'null' ? row.nullCumulative : row.altCumulative);
-      context.lineTo(rowX, previous);
-      context.lineTo(rowX, rowY);
-      previous = rowY;
-    }
-    context.stroke();
-  }
-
-  const selectedX = x(currentAudit.looks[selectedIndex]);
-  context.lineWidth = 1;
-  context.setLineDash([3, 4]);
-  context.strokeStyle = '#a3aba5';
-  context.beginPath();
-  context.moveTo(selectedX, ceiling);
-  context.lineTo(selectedX, floor);
-  context.stroke();
-  context.setLineDash([]);
-  for (const key of plotOrder) {
-    context.beginPath();
-    context.arc(selectedX, y(selectedProbability(key)), key === 'naive' ? 4 : 3.5, 0, 2 * Math.PI);
-    context.fillStyle = policyColors[key];
-    context.fill();
-    context.strokeStyle = '#fffef9';
-    context.stroke();
-  }
+  if (currentAudit) plot = renderChart(chart, { audit: currentAudit, scenario, selectedIndex });
 }
 
-function showAudit(result) {
+function showAudit(result, inspection = result.looks.length - 1) {
   currentAudit = result;
   describeScenario();
   for (const key of policyKeys) {
-    document.querySelector(`[data-metric="${key}"]`).textContent = formatProbability(result.policies[key].nullRisk);
+    const { nullRisk, nullEndpoint } = result.policies[key];
+    document.querySelector(`[data-metric="${key}"]`).textContent = formatProbability(nullRisk, nullEndpoint);
   }
   slider.max = String(result.looks.length - 1);
   slider.disabled = result.looks.length === 1;
-  updateInspection(result.looks.length - 1);
+  chartJump.min = String(result.looks[0]);
+  chartJump.max = String(result.looks.at(-1));
+  updateInspection(inspection);
   describeDesign();
   const { horizon, stride, alpha, alternative } = result.config;
+  const horizonUnit = horizon === 1 ? 'pair' : 'pairs';
+  byId('metrics-title').textContent = `False-positive risk under the null through ${number.format(horizon)} discordant ${horizonUnit}`;
   byId('alternative-weight-notice').textContent = alternativeWeightNotice(alternative);
   byId('export-design').textContent = `Applied design uses ${number.format(horizon)} discordant pairs, a look stride of ${number.format(stride)}, a ${formatAppliedPercent(alpha)} target and a ${formatAppliedPercent(alternative)} alternative A win rate.`;
 }
@@ -287,7 +176,7 @@ function describeDesign() {
 }
 
 function crossingDescription(crossing, policy, observedLooks, reachedHorizon) {
-  if (crossing) return `Discordance ${number.format(crossing.n)} (data pair ${number.format(crossing.pairIndex)})`;
+  if (crossing) return `First rejection · Discordance ${number.format(crossing.n)} (data pair ${number.format(crossing.pairIndex)})`;
   return noCrossingStatus(policy, observedLooks, reachedHorizon);
 }
 
@@ -295,9 +184,9 @@ function formatCutoffs(lower, upper) {
   return `≤ ${number.format(lower)} or ≥ ${number.format(upper)}`;
 }
 
-function showReplay(observed) {
+function showReplay(observed, page = 0) {
   currentReplay = observed;
-  pageIndex = 0;
+  pageIndex = page;
   const { pairCount, concordant, discordant, aWins, bWins, monitored, monitoredAWins, monitoredBWins, firstCrossings, rows } = currentReplay;
   const horizon = currentAudit.config.horizon;
   byId('source-label').textContent = `Loaded: ${source}`;
@@ -310,10 +199,10 @@ function showReplay(observed) {
 
   const lookLabel = rows.length === 1 ? 'look was' : 'looks were';
   const horizonNote = monitored < horizon
-    ? `The planned horizon of ${number.format(horizon)} discordant pairs has not been reached.`
-    : `Monitoring stops at ${number.format(horizon)} discordant pairs.`;
+    ? `Replay window contains ${number.format(monitored)} of ${number.format(horizon)} planned discordant pairs.`
+    : `Replay window ends at ${number.format(horizon)} discordant pairs.`;
   const monitoredSplit = discordant > monitored
-    ? ` Through the planned horizon: ${number.format(monitoredAWins)} A wins and ${number.format(monitoredBWins)} B wins.`
+    ? ` Within the window, there were ${number.format(monitoredAWins)} A wins and ${number.format(monitoredBWins)} B wins.`
     : '';
   byId('replay-schedule').textContent = `${number.format(rows.length)} of ${number.format(currentAudit.looks.length)} scheduled ${lookLabel} observed. ${horizonNote}${monitoredSplit}`;
   const rejectionCount = Object.values(firstCrossings).filter(Boolean).length;
@@ -336,18 +225,28 @@ function showReplay(observed) {
       link.href = `#${rowId}`;
       link.addEventListener('click', event => {
         event.preventDefault();
-        byId('replay-details').open = true;
-        pageIndex = Math.floor(index / PAGE_SIZE);
-        showReplayPage();
-        const row = byId(rowId);
-        row.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-        row.focus({ preventScroll: true });
+        inspectReplayLook(index);
       });
       card.append(element('p', evidence, 'crossing-evidence'), link);
     }
     return card;
   }));
+  replayJump.disabled = rows.length === 0;
+  replayJump.form.querySelector('button').disabled = replayJump.disabled;
+  replayJump.min = String(rows[0]?.n ?? 1);
+  replayJump.max = String(rows.at(-1)?.n ?? 1);
   showReplayPage();
+}
+
+function inspectReplayLook(index) {
+  const { n } = currentReplay.rows[index];
+  byId('replay-details').open = true;
+  pageIndex = Math.floor(index / PAGE_SIZE);
+  showReplayPage();
+  replayJump.value = String(n);
+  const row = byId(`replay-look-${n}`);
+  row.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  row.focus({ preventScroll: true });
 }
 
 function showReplayPage() {
@@ -383,6 +282,35 @@ function showReplayPage() {
   byId('previous-page').disabled = pageIndex === 0;
   byId('next-page').disabled = last === rows.length;
   byId('page-summary').textContent = rows.length ? `${number.format(first + 1)}-${number.format(last)} of ${number.format(rows.length)}` : 'No looks';
+  replayJump.value = rows[first]?.n ?? '';
+  clearLookError(replayJump);
+}
+
+function clearLookError(input) {
+  if (!input.hasAttribute('aria-invalid')) return;
+  input.removeAttribute('aria-invalid');
+  showError(`${input.id}-error`, null);
+}
+
+function attachLookJump(input, getLooks, inspect, kind) {
+  input.addEventListener('input', () => clearLookError(input));
+  input.form.addEventListener('submit', event => {
+    event.preventDefault();
+    const looks = getLooks();
+    const desired = input.valueAsNumber;
+    const index = looks.indexOf(desired);
+    if (index >= 0) {
+      inspect(index);
+      return;
+    }
+    if (looks.length === 0) return;
+    const nearby = looks.find(look => look >= desired) ?? looks.at(-1);
+    const suggestion = Number.isFinite(desired) ? ` Try ${number.format(nearby)}.` : '';
+    const message = `Enter the number of discordant pairs at ${kind} look.${suggestion}`;
+    input.setAttribute('aria-invalid', 'true');
+    showError(`${input.id}-error`, { message });
+    input.focus();
+  });
 }
 
 function syncForm(config) {
@@ -433,6 +361,15 @@ function clearDesignError() {
   showError('design-error', null);
 }
 
+function showDesignError(error, focus = true) {
+  showError('design-error', error);
+  if (!error.field) return;
+  invalidDesignInput = error.field;
+  invalidDesignInput.setAttribute('aria-invalid', 'true');
+  invalidDesignInput.setAttribute('aria-describedby', `${invalidDesignInput.id}-range design-error`);
+  if (focus) invalidDesignInput.focus();
+}
+
 function runDesign(event) {
   event.preventDefault();
   if (analysisPending) return;
@@ -440,13 +377,7 @@ function runDesign(event) {
   try {
     updateAnalysis('design', designFromInputs(), activeCsv, source);
   } catch (error) {
-    showError('design-error', error);
-    if (error.field) {
-      invalidDesignInput = error.field;
-      invalidDesignInput.setAttribute('aria-invalid', 'true');
-      invalidDesignInput.setAttribute('aria-describedby', `${invalidDesignInput.id}-range design-error`);
-      invalidDesignInput.focus();
-    }
+    showDesignError(error);
   }
 }
 
@@ -490,14 +421,14 @@ function requestAnalysis(config, csv) {
   });
 }
 
-function setAnalysisPending(scope, pending) {
+function setAnalysisPending(scope, pending, nextSource) {
   analysisPending = pending;
   for (const button of analysisButtons) button.disabled = pending;
   if (scope === 'preset') {
-    for (const field of designForm.querySelectorAll('input')) field.disabled = pending;
+    for (const field of designFields) field.disabled = pending;
   }
   const status = byId(scope === 'preset' ? 'replay-progress' : `${scope}-progress`);
-  const message = scope === 'preset' ? 'Loading crossing example…'
+  const message = scope === 'preset' ? `Loading ${nextSource.toLowerCase()}…`
     : scope === 'design' ? 'Calculating audit…' : 'Calculating replay…';
   status.textContent = pending ? message : '';
 }
@@ -515,20 +446,26 @@ async function readCrossingCsv() {
   }
 }
 
-async function updateAnalysis(scope, config, input, nextSource) {
+async function updateAnalysis(scope, config, input, nextSource, presetButton) {
   if (analysisPending) return;
   const preset = scope === 'preset';
   const errorId = preset ? 'replay-error' : `${scope}-error`;
   showError(errorId, null);
-  setAnalysisPending(scope, true);
+  setAnalysisPending(scope, true, nextSource);
   try {
     if (input instanceof File && input.size > MAX_CSV_BYTES) {
       throw new RangeError('The CSV exceeds 4 MiB. Save only the a,b outcome columns or use a shorter sequence.');
     }
     let csv = input;
-    if (preset) csv = await readCrossingCsv();
+    if (typeof input === 'function') csv = await input();
     else if (input instanceof File) csv = await input.text();
     const { audit: result, observed } = await requestAnalysis(config, csv);
+    undoState = preset ? {
+      audit: currentAudit, replay: currentReplay, csv: activeCsv, source, selectedIndex, pageIndex,
+      draft: designFields.map(field => field.value), presetButton,
+      error: { message: byId('design-error').textContent, field: invalidDesignInput },
+    } : undefined;
+    undoButton.hidden = !undoState;
     activeCsv = csv;
     source = nextSource;
     if (preset) {
@@ -540,7 +477,7 @@ async function updateAnalysis(scope, config, input, nextSource) {
   } catch (error) {
     showError(errorId, error);
   } finally {
-    setAnalysisPending(scope, false);
+    setAnalysisPending(scope, false, nextSource);
   }
 }
 
@@ -554,8 +491,28 @@ function loadDemo() {
   updateAnalysis('replay', null, null, 'Synthetic example');
 }
 
-function loadCrossingExample() {
-  updateAnalysis('preset', CROSSING_DESIGN, null, 'Crossing example');
+function loadCrossingExample(event) {
+  updateAnalysis('preset', CROSSING_DESIGN, readCrossingCsv, 'Crossing example', event.currentTarget);
+}
+
+function restoreSyntheticExample(event) {
+  updateAnalysis('preset', DEFAULT_CONFIG, null, 'Synthetic example', event.currentTarget);
+}
+
+function undoPreset() {
+  if (analysisPending || !undoState) return;
+  const previous = undoState;
+  undoState = undefined;
+  previous.presetButton.focus();
+  undoButton.hidden = true;
+  activeCsv = previous.csv;
+  source = previous.source;
+  clearDesignError();
+  showError('replay-error', null);
+  designFields.forEach((field, index) => { field.value = previous.draft[index]; });
+  if (previous.error.message) showDesignError(previous.error, false);
+  showAudit(previous.audit, previous.selectedIndex);
+  showReplay(previous.replay, previous.pageIndex);
 }
 
 function downloadCsv(text, filename) {
@@ -594,6 +551,8 @@ designForm.addEventListener('input', event => {
   describeDesign();
 });
 slider.addEventListener('input', () => updateInspection(Number(slider.value)));
+attachLookJump(chartJump, () => currentAudit.looks, updateInspection, 'a scheduled');
+attachLookJump(replayJump, () => currentReplay.rows.map(row => row.n), inspectReplayLook, 'an observed');
 for (const button of document.querySelectorAll('[name="scenario"]')) {
   button.addEventListener('change', () => {
     if (!button.checked) return;
@@ -604,13 +563,15 @@ for (const button of document.querySelectorAll('[name="scenario"]')) {
 }
 chart.addEventListener('pointerdown', inspectPointer);
 chart.addEventListener('pointermove', (event) => {
-  if (event.pointerType === 'mouse') inspectPointer(event);
+  if (event.pointerType === 'mouse' && document.activeElement !== chartJump) inspectPointer(event);
 });
 new ResizeObserver(drawChart).observe(chart);
 byId('select-csv').addEventListener('click', () => fileInput.click());
 fileInput.addEventListener('change', readFile);
 byId('demo-button').addEventListener('click', loadDemo);
 byId('crossing-example-button').addEventListener('click', loadCrossingExample);
+byId('restore-synthetic-button').addEventListener('click', restoreSyntheticExample);
+undoButton.addEventListener('click', undoPreset);
 byId('export-button').addEventListener('click', () => downloadCsv(auditCsv(currentAudit), 'crosslook-audit.csv'));
 byId('replay-export-button').addEventListener('click', () => downloadCsv(replayCsv(currentAudit, currentReplay), 'crosslook-replay.csv'));
 byId('previous-page').addEventListener('click', () => {

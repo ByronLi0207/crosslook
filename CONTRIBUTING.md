@@ -63,3 +63,14 @@ metadata, including compressed text up to a 1 MiB expansion limit per image.
 Additions such as screenshots need a visual pass for visible non-English text,
 private details, or machine paths. Compressed PNG pixel data is excluded from
 text-pattern checks.
+
+## GitHub Pages
+
+The static site lives under `docs/` and uses relative asset links. In a published
+GitHub repository, select **Deploy from a branch** in **Settings → Pages** and
+choose **main** and **/docs**. For a repository named `crosslook`, the project
+URL is `https://{{GITHUB_USER}}.github.io/crosslook/`, with `method.html` and the
+`#crossing-example-button` fragment available under that project path. Verify
+the deployed audit and method before linking to them from the README. Keep
+approved attribution consistent across the README, CITATION.cff, and LICENSE.
+[GitHub Pages publishing instructions](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site).

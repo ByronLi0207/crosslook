@@ -69,6 +69,12 @@
           <input id="look-slider" type="range" min="0" max="0" value="0" aria-describedby="chart-summary">
           <output id="look-number" for="look-slider">&mdash;</output>
         </div>
+        <form id="chart-jump-form" class="look-jump" novalidate>
+          <label for="chart-jump">Jump to scheduled look <span>(discordant pairs)</span></label>
+          <input id="chart-jump" type="number" min="1" max="1000" step="1" inputmode="numeric" aria-describedby="chart-jump-error">
+          <button type="submit" class="button secondary small" aria-label="Show scheduled look">Go</button>
+          <p id="chart-jump-error" class="error" role="alert" hidden></p>
+        </form>
         <p id="chart-summary" class="sr-only" aria-live="polite" aria-atomic="true"></p>
         <table id="chart-legend" class="chart-legend">
           <caption id="selected-look-caption">Cumulative probabilities at selected look</caption>
@@ -76,7 +82,7 @@
             <tr>
               <th scope="col">Rule</th>
               <th scope="col">Null risk</th>
-              <th scope="col">Alternative power</th>
+              <th scope="col">Alternative power <span class="sr-only">by first rejection direction</span></th>
               <th scope="col">Rejection cutoffs (A wins)</th>
             </tr>
           </thead>
@@ -128,9 +134,14 @@
           <h2 id="replay-title">Replay an experiment</h2>
           <p>See where each rule would first reject on the same sequence of matched pairs.</p>
         </div>
-        <div class="replay-actions">
-          <button id="crossing-example-button" class="button secondary" type="button">Load crossing example</button>
-          <button id="demo-button" class="button secondary" type="button">Load synthetic example</button>
+        <div class="preset-controls">
+          <div class="replay-actions">
+            <button id="crossing-example-button" class="button secondary" type="button" aria-describedby="preset-help">Load crossing example</button>
+            <button id="restore-synthetic-button" class="button secondary" type="button" aria-describedby="preset-help">Restore synthetic plan and replay</button>
+            <button id="undo-preset" class="button secondary" type="button" aria-describedby="undo-help" hidden>Undo example replacement</button>
+          </div>
+          <p id="preset-help">Loading the crossing example or restoring the synthetic plan replaces the plan and replay.</p>
+          <p id="undo-help" class="sr-only">Restores the previous applied plan, replay and pending edits.</p>
         </div>
       </div>
 
@@ -141,10 +152,13 @@
             <p id="csv-help">Use columns <code>a,b</code> with 0 or 1 outcomes, one pair per row in observation order.</p>
             <p class="sample-help"><a href="./example-pairs.csv" download>Download example CSV</a> or <a href="./replay-pairs.csv" download>Download crossing example</a>. On each shared case, 1 means a correct prediction and 0 means an incorrect one. When both predictions are wrong, enter <code>0,0</code>.</p>
           </div>
-          <button id="select-csv" class="button secondary" type="button" aria-describedby="csv-help">Choose CSV file</button>
+          <div class="replay-actions">
+            <button id="select-csv" class="button secondary" type="button" aria-describedby="csv-help">Choose CSV file</button>
+            <button id="demo-button" class="button secondary" type="button" aria-describedby="demo-help">Load synthetic example</button>
+          </div>
+          <p id="demo-help" class="sr-only">Replays the synthetic pairs using the applied plan.</p>
           <input id="csv-input" type="file" accept=".csv,text/csv" hidden>
         </div>
-        <p class="replay-guidance">Crossings are exploratory when you choose or change the design after seeing the outcomes.</p>
         <p id="replay-progress" class="analysis-progress" role="status"></p>
         <p id="replay-error" class="error" role="alert" hidden></p>
         <p id="source-label" class="source-label"></p>
@@ -153,11 +167,18 @@
         <h3 class="file-totals-title">Full file totals</h3>
         <dl class="pair-counts" id="pair-counts"></dl>
         <p id="replay-schedule" class="schedule-note"></p>
+        <p id="replay-guidance" class="replay-guidance">Each rule stops at its first rejection. Later looks for that rule are retrospective. Crossings are exploratory when you choose or change the plan after seeing the outcomes.</p>
         <div id="crossing-cards" class="crossing-cards" aria-label="First rejection by policy"></div>
 
         <details id="replay-details">
           <summary>Scheduled look details</summary>
           <p class="table-note">Data-pair indices start at 1 after the header and skip blank lines. Ordinary fixed-look p-values and e-values are rounded for display. Each first crossing includes its exact, inclusive A-win cutoff.</p>
+          <form id="replay-jump-form" class="look-jump" novalidate>
+            <label for="replay-jump">Jump to observed look <span>(discordant pairs)</span></label>
+            <input id="replay-jump" type="number" min="1" max="1000" step="1" inputmode="numeric" aria-describedby="replay-jump-error">
+            <button type="submit" class="button secondary small" aria-label="Show observed look">Go</button>
+            <p id="replay-jump-error" class="error" role="alert" hidden></p>
+          </form>
           <div class="table-wrap" tabindex="0" role="region" aria-label="Scheduled look results">
             <table>
               <caption class="sr-only">Observed scheduled looks, paired outcomes and first rejections</caption>

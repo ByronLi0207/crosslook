@@ -2,11 +2,11 @@
 
 Crosslook computes how often a paired binary experiment would stop on a false positive under four monitoring rules, and replays ordered pairs in your browser.
 
-[Run the demo](#quick-start) · [Use the sample CSV](#work-with-your-own-pairs) · [Deploy on GitHub Pages](#github-pages).
+[Run the browser demo](#quick-start) · [Replay the crossing example](#crossing-example) · [Review the rules and assumptions](#rules-and-assumptions).
 
 At a nominal **5%** level, testing after every discordance through **100 discordant pairs** rejects **22.73%** of the time under the null. Testing at the final look alone rejects **3.52%** of the time. Under the null, each discordance must be equally likely to favor A or B given the preceding history. Estimating how many total cases reach that horizon requires a model for concordances. Crosslook counts null first-crossing paths exactly and rounds reported probabilities.
 
-![Crosslook running its default audit. The cumulative probability of a false positive reaches 22.73% for repeated peeking and 3.52% for the final look only.](assets/crosslook.png)
+![Crosslook's default audit through 100 discordant pairs. Repeated peeking reaches 22.73% false-positive risk and the final look reaches 3.52%. The table also shows A-favoring and B-favoring power.](assets/crosslook.png)
 
 Use Crosslook when two systems are scored on the same cases, or when a matched study records two binary outcomes per unit. It compares cumulative false-positive risk and power, and shows where each policy first rejects on the same observed sequence.
 
@@ -18,7 +18,7 @@ The demo is a static site with no remote assets or services. For local use, clon
 npm start
 ```
 
-Open the address printed by the server. Port 4173 is the default. If it is busy, run `PORT=0 npm start` to pick an available port, or set `PORT` to a specific port. The default audit and constructed replay load on arrival. Change the horizon, look stride, target error rate, or alternative A-win rate. Move **Inspect look** to compare cumulative null risk and alternative power through the same scheduled look. [Open the default local preview](http://127.0.0.1:4173/) · [Read the method in the local preview](http://127.0.0.1:4173/method.html).
+Open the address printed by the server. Port 4173 is the default. If it is busy, run `PORT=0 npm start` to pick an available port, or set `PORT` to a specific port. The default audit and constructed replay load on arrival. Change the horizon, look stride, target error rate, or alternative A-win rate. Use **Inspect look** or enter a scheduled discordance count to compare cumulative null risk and power through that look. The table shows two-sided power and its A-favoring and B-favoring components. [Open the default local preview](http://127.0.0.1:4173/) · [Read the method in the local preview](http://127.0.0.1:4173/method.html).
 
 To run the default numerical example from the repository root:
 
@@ -74,15 +74,17 @@ npm run demo -- --horizon 6 --stride 5 --pairs docs/example-pairs.csv
 
 The scheduled looks are at discordances 5 and 6. With two discordances in the file, the summary reports zero scheduled looks reached, the final-only rule reports `Final look not reached`, and the sequential rules report `No scheduled looks observed`.
 
-Select **Load crossing example** in the browser to load the CSV with a horizon of 10 discordances, a stride of 2, and a 5% target. This shows how a concordant pair advances the data-pair index while the discordance count stays the same. [Crossing example CSV](docs/replay-pairs.csv).
+### Crossing example
+
+Select **Load crossing example** in the browser to replace the plan and replay with a 10-discordance window, a stride of 2, and a 5% target. **Undo example replacement** restores the previous plan, replay, and draft. **Restore synthetic plan and replay** returns to the startup settings and synthetic sequence. [Open the crossing example controls on the default local preview](http://127.0.0.1:4173/#crossing-example-button) · [Crossing example CSV](docs/replay-pairs.csv).
 
 ```sh
 npm run demo -- --horizon 10 --stride 2 --pairs docs/replay-pairs.csv
 ```
 
-The file contains 14 pairs, including two concordances. Repeated peeking first rejects at discordance 6, which comes from data pair 7. Monitoring ends at discordance 10 with six A wins and four B wins. The last two discordances raise the full-file A total to eight.
+The file contains 14 pairs, including two concordances. Repeated peeking would stop at discordance 6, which comes from data pair 7. The replay window continues through discordance 10 so readers can compare the rules on the same sequence. Looks after a rule's stop are retrospective for that rule. The window contains six A wins and four B wins. Across the full file, A wins eight and B wins four.
 
-![The bundled crossing example shows the first repeated-peeking rejection at discordance 6, data pair 7, with six A wins within the plan and eight in the full file.](assets/replay.png)
+![The crossing example highlights the repeated-peeking stop at discordance 6, data pair 7, in a replay window ending at discordance 10.](assets/replay.png)
 
 Save the first CSV snippet as `pairs.csv` and pass `--pairs pairs.csv` to run a local copy. Choose the plan before viewing the data. Run `npm run demo -- --help` for options.
 
@@ -98,6 +100,8 @@ Save the first CSV snippet as `pairs.csv` and pass `--pairs pairs.csv` to run a 
 | `lower_a_wins`, `upper_a_wins` | Inclusive A-win counts. A surviving path crosses at or below the lower cutoff or at or above the upper cutoff. Both cells are blank when that policy has no rejection boundary at the look. |
 | `null_first`, `alt_first` | Fractions for a first rejection at this look, under the null and alternative respectively. |
 | `null_cumulative`, `alt_cumulative` | Fractions for at least one rejection through this look, under the null and alternative respectively. |
+
+Audit CSV probabilities are binary64 numbers. A CSV value of `0` or `1` can result from underflow or rounding. The browser and terminal distinguish such cases from exact impossibility or certainty, using `<0.01%` or `>99.99%` for interior probabilities near either endpoint.
 
 **Download replay CSV** exports the applied settings, scheduled looks, inclusive cutoffs, and observed replay statistics. To export the crossing example from the CLI, run:
 
@@ -115,7 +119,7 @@ The replay CSV also has one row per policy and scheduled look. `look_reached` re
 
 The null requires the A/B sign of each discordance to be fair conditional on the preceding history. The alternative uses independent signs with a constant A-win probability among discordances. This probability is distinct from the marginal success rate or absolute lift. The tool covers one matched endpoint with two-sided rules, a horizon of up to 1,000 discordances, and up to 100,000 input rows and 4 MiB per browser import. The browser accepts alpha values from 1% through 20%. Design inputs should be fixed before examining data. Independent-arm tests, clustered dependence, unblinded reordering, missing pair outcomes, and multiplicity across endpoints require other methods. [Calculation details](docs/method.html).
 
-The browser and CLI retain decimal alpha for exact cutoff comparisons. The null dynamic program uses arbitrary-precision integer path counts. The alternative rate is preserved in labels and CSV, and A-win and B-win weights are converted independently to binary64 from the decimal rate and its complement. The app and CLI flag when an interior input produces a weight that rounds to 1 or underflows to 0. Reported probabilities use binary64. The bundled pairs are synthetic. The R fixture includes computed references and one published aggregate example with citation.
+The browser and CLI retain decimal alpha for exact cutoff comparisons. The null dynamic program uses arbitrary-precision integer path counts. The alternative rate is preserved in labels and CSV, and A-win and B-win weights are converted independently to binary64 from the decimal rate and its complement. The app and CLI flag when an interior input produces a weight that rounds to 1 or underflows to 0. Directional power partitions the first-crossing probability by which boundary is crossed. The bundled pairs are synthetic. The R fixture includes computed references and one published aggregate example with citation.
 
 ### Planning under a total-case cap
 
@@ -127,7 +131,13 @@ For a total-case cap, suppose independent cases are discordant 40% of the time a
 node scripts/plan-example.mjs
 ```
 
-The example uses 100 planned discordances and a 250-case cap. Filter by attained false-positive risk through the horizon. Repeated peeking exceeds the 5% ceiling at 22.73%. Of the qualifying rules, final-only testing has the highest horizon power at 46.21% and always uses 100 discordances. Alpha spending has the highest power by the 250-case cap at 41.18%, compared with 24.21% for final-only testing. Under the alternative, alpha spending averages 83.01 discordances before rejection or the planned horizon. The calculation weights exported first-crossing probabilities by the chance of reaching each look. [Planning examples](docs/method.html#planning).
+The example uses 100 planned discordances and a 250-case cap, with discordance indicators independent of the sequence of discordant signs. Filter by attained false-positive risk through the horizon. Repeated peeking exceeds the 5% ceiling at 22.73%. Final-only testing has the highest power through the horizon among the qualifying rules. Alpha spending has the highest power with the case cap. The case-cap calculation weights each first-crossing probability by the chance of reaching its look. [Planning examples](docs/method.html#planning).
+
+| Qualifying rule | Null risk | Horizon power | Expected discordances without case cap | Power by 250 cases |
+|---|---:|---:|---:|---:|
+| Final look only | 3.52% | 46.21% | 100.00 | 24.21% |
+| Alpha spending | 4.92% | 42.88% | 83.01 | 41.18% |
+| Anytime-valid | 2.76% | 23.57% | 88.67 | 22.69% |
 
 ## Validation
 
@@ -147,23 +157,25 @@ npm run test:browser
 
 `npm test` runs an exhaustive short-path check and tests boundaries, replay, CSV, and numerical results. The checked-in base R fixture uses `binom.test`, `pbinom`, `lbeta`, and an independently written survivor convolution for seven configurations. One test reproduces the two-sided exact p-value of 0.0703 (rounded) from Fagerland et al.'s worked example. [Primary paper](https://doi.org/10.1186/1471-2288-13-91).
 
-GitHub Actions runs the test suite, default example, and `npm run check:release -- --contributor` on Ubuntu for Node 22 and 24. The release scan checks for known credential formats and common home-relative paths. Separate Chromium, Firefox, and WebKit smoke jobs verify the static app and CSV workflow at a Pages-style subpath. Running the app, numerical demo, and Node tests requires zero npm dependencies. R is optional and only needed to regenerate the fixture. See [CONTRIBUTING.md](CONTRIBUTING.md).
+GitHub Actions runs the test suite, default example, and `npm run check:release -- --contributor` on Ubuntu for Node 22 and 24. The release scan checks for known credential formats and common home-relative paths. Separate Chromium, Firefox, and WebKit smoke jobs verify the static app and CSV workflow at a Pages-style subpath. Running the app, numerical demo, and Node tests requires zero npm dependencies. R is optional for regenerating the fixture or running the external comparison below. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Related tools
 
 | Tool | What it covers | Crosslook's scope |
 |---|---|---|
-| [gsDesign](https://keaven.github.io/gsDesign/reference/gsBinomialExact.html) | Exact binomial crossing for supplied boundaries and broader group-sequential design workflows | Preset two-sided rules, a chart, and matched-pair replay. General clinical designs and arbitrary boundaries are outside scope. |
-| [sequential-analysis](https://pypi.org/project/sequential-analysis/) | Python e-processes, paired sequential sign tests, and a wider set of inference methods | A dependency-free browser comparison with exact null path counts and cutoff comparisons, rounded probability outputs, and per-look export for this paired binary model. |
-| [@elastic/statistics](https://www.npmjs.com/package/@elastic/statistics) | Fixed-look exact, mid-p, and asymptotic McNemar tests | Order-preserving replay and optional-stopping audits. Mid-p and asymptotic variants are outside scope. |
+| gsDesign 3.11.0 | [Binomial crossing with supplied boundaries](https://github.com/keaven/gsDesign/blob/v3.11.0/man/gsBinomialExact.Rd) and [group-sequential design](https://github.com/keaven/gsDesign/blob/v3.11.0/man/gsDesign.Rd) in R | Preset two-sided rules, a chart, and matched-pair replay. General clinical designs and arbitrary boundaries are outside scope. |
+| sequential-analysis 0.1.0 | [Sequential sign tests with paired input and other sequential procedures](https://pypi.org/project/sequential-analysis/0.1.0/#methods) in Python | A dependency-free browser comparison with exact null path counts and cutoff comparisons, rounded probability outputs, and per-look export for this paired binary model. |
+| @elastic/statistics 0.0.4 | [Fixed-look exact, mid-p, and asymptotic McNemar tests](https://unpkg.com/@elastic/statistics%400.0.4/README.md) | Order-preserving replay and optional-stopping audits. Mid-p and asymptotic variants are outside scope. |
 
-## GitHub Pages
+With gsDesign 3.11.0 installed, run this comparison from the repository root. It feeds Crosslook's inclusive cutoffs into `gsBinomialExact()` and checks the null and alternative first-crossing probabilities for all four rules at all five looks in the crossing plan.
 
-The entire site lives under `docs/`, with relative asset links and no build step. In a published repository, select **Deploy from a branch** in **Settings → Pages** and choose **main** and **/docs**. The project URL will be `https://{{GITHUB_USER}}.github.io/crosslook/` if the repository is named `crosslook`. The Pages deployment serves the method at `method.html` under the same project path. On an authorized release, verify the deployed audit and method URLs before linking them from the opening section. [GitHub Pages publishing instructions](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site).
+```sh
+Rscript --vanilla scripts/compare-gsdesign.R
+```
 
 ## Citation and license
 
-Cite **{{AUTHOR}} (2026). Crosslook (version 0.1.0) [Computer software].** See [CITATION.cff](CITATION.cff) for citation metadata. Distributed under the [MIT License](LICENSE). For an authorized public release, use the same approved attribution in this README, CITATION.cff, and LICENSE. An approved project-level credit can preserve contributor anonymity.
+Cite **{{AUTHOR}} (2026). Crosslook (version 0.1.0) [Computer software].** See [CITATION.cff](CITATION.cff) for citation metadata. Distributed under the [MIT License](LICENSE).
 
 ## Development note
 

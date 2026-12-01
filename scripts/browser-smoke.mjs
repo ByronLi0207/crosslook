@@ -80,7 +80,6 @@ async function checkChartAndKeyboard(page) {
 
   await page.locator('label[for="view-alt"]').click();
   await page.locator('#chart-description').filter({ hasText: /rejection in either direction/i }).waitFor();
-  assert.equal(await page.locator('[data-legend-value="naive"]').innerText(), '66.96%');
   const comparison = page.getByRole('table', { name: /^Cumulative probabilities at selected look/ });
   assert.equal(await comparison.locator('[data-look-risk="naive"]').innerText(), '22.73%');
   assert.equal(await comparison.locator('[data-look-power="naive"]').innerText(), '66.96%');
@@ -89,6 +88,15 @@ async function checkChartAndKeyboard(page) {
   await slider.press('ArrowLeft');
   assert.equal(await slider.getAttribute('aria-valuetext'), '99 discordant pairs');
   assert.equal(await comparison.locator('[data-look-cutoff="fixed"]').innerText(), 'No rejection boundary');
+  assert.match(await page.locator('#metrics-title').innerText(), /through 100 discordant pairs/);
+  const jump = page.getByRole('spinbutton', { name: 'Jump to scheduled look (discordant pairs)' });
+  assert.equal(await jump.count(), 1, 'The chart needs a numeric scheduled-look control.');
+  await jump.fill('6');
+  await jump.press('Enter');
+  assert.equal(await slider.getAttribute('aria-valuetext'), '6 discordant pairs');
+  assert.equal(await comparison.locator('[data-look-power="naive"]').innerText(), '5.08%');
+  assert.equal(await comparison.locator('[data-look-power-a="naive"]').innerText(), '4.67%');
+  assert.equal(await comparison.locator('[data-look-power-b="naive"]').innerText(), '0.41%');
   await page.locator('label[for="view-null"]').click();
   const nullOption = page.getByRole('radio', { name: 'Null' });
   assert.ok(await nullOption.isChecked());
@@ -192,6 +200,15 @@ async function checkDesignInputBounds(page) {
 
 async function checkCrossingPreset(page, origin) {
   const button = page.getByRole('button', { name: 'Load crossing example' });
+  await page.locator('#csv-input').setInputFiles({
+    name: 'preset-original.csv', mimeType: 'text/csv',
+    buffer: Buffer.from('a,b\n' + '1,0\n0,1\n'.repeat(30)),
+  });
+  await page.getByText('Loaded: preset-original.csv', { exact: true }).waitFor();
+  await page.getByRole('slider', { name: 'Inspect look' }).press('ArrowLeft');
+  await page.getByText('Scheduled look details').click();
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  const previousReplay = await downloadReplay(page);
   const fixtureUrl = new URL('crosslook/replay-pairs.csv', origin).href;
   const abort = route => route.abort();
   await page.route(fixtureUrl, abort);
@@ -249,9 +266,42 @@ async function checkCrossingPreset(page, origin) {
   assert.deepEqual(await Promise.all(fields.map(field => field.isEnabled())), [true, true, true, true]);
   assert.deepEqual(await Promise.all(fields.map(field => field.inputValue())), ['10', '2', '5', '60']);
   assert.match(await getApplied(), /10 discordant pairs, a look stride of 2, a 5% target/);
-  assert.match(await page.locator('#replay-schedule').innerText(), /6 A wins and 4 B wins/);
-  assert.match(await page.locator('#crossing-cards [data-policy="naive"]').innerText(), /Discordance 6 \(data pair 7\)/);
+  assert.match(await page.locator('#replay-schedule').innerText(), /Replay window.*10 discordant pairs.*6 A wins and 4 B wins/);
+  assert.match(await page.locator('#crossing-cards [data-policy="naive"]').innerText(), /First rejection.*Discordance 6 \(data pair 7\)/);
+  assert.match(await page.locator('#replay-guidance').innerText(), /retrospective/i);
   assert.equal(await page.locator('#replay-error').isVisible(), false);
+  assert.match(await button.getAttribute('aria-describedby'), /preset-help/);
+  assert.match(await page.locator('#preset-help').innerText(), /replace.*plan and replay/i);
+
+  const chartJump = page.getByRole('spinbutton', { name: 'Jump to scheduled look (discordant pairs)' });
+  await chartJump.fill('7');
+  await chartJump.press('Enter');
+  assert.equal(await chartJump.getAttribute('aria-invalid'), 'true');
+  assert.equal(await page.getByRole('slider', { name: 'Inspect look' }).getAttribute('aria-valuetext'), '10 discordant pairs');
+
+  const undo = page.getByRole('button', { name: 'Undo example replacement' });
+  assert.equal(await undo.count(), 1, 'Replacing the plan and replay must offer Undo.');
+  await undo.click();
+  assert.equal(await getApplied(), previousDesign);
+  assert.equal(await page.locator('#source-label').innerText(), previousSource);
+  assert.deepEqual(await Promise.all(fields.map(field => field.inputValue())), previousDraft);
+  assert.match(await page.locator('#design-summary').innerText(), /Edits pending/);
+  assert.equal(await page.getByRole('slider', { name: 'Inspect look' }).getAttribute('aria-valuetext'), '99 discordant pairs');
+  assert.equal(await page.locator('#page-summary').innerText(), '13-24 of 60');
+  assert.deepEqual(await downloadReplay(page), previousReplay);
+
+  await page.getByRole('button', { name: 'Update audit' }).click();
+  await page.locator('#export-design').filter({ hasText: '55% alternative A win rate' }).waitFor();
+  assert.equal(await page.locator('#source-label').innerText(), previousSource);
+  assert.match(await page.locator('#replay-summary').textContent(), /60 of 100 planned discordant pairs/);
+
+  await button.click();
+  await page.getByText('Loaded: Crossing example', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Restore synthetic plan and replay' }).click();
+  await page.getByText('Loaded: Synthetic example', { exact: true }).waitFor();
+  assert.deepEqual(await Promise.all(fields.map(field => field.inputValue())), ['100', '1', '5', '60']);
+  assert.equal(await getApplied(), previousDesign);
+  assert.match(await page.locator('#replay-summary').textContent(), /100 of 100 planned discordant pairs/);
 }
 
 async function checkWorkerRecovery(page, fault) {
@@ -532,7 +582,7 @@ async function checkTargetAnnotation(page) {
 
 async function checkReplayLimits(page) {
   const file = page.locator('#csv-input');
-  for (const [id, value] of [['horizon', '1000'], ['stride', '1'], ['alpha', '5']]) {
+  for (const [id, value] of [['horizon', '1000'], ['stride', '1'], ['alpha', '5'], ['alternative', '80']]) {
     await page.locator('#' + id).fill(value);
   }
   await page.getByRole('button', { name: 'Update audit' }).click();
@@ -545,6 +595,20 @@ async function checkReplayLimits(page) {
   assert.match(await page.locator('#pair-counts').innerText(), /100,000/);
   assert.match(await page.locator('#replay-schedule').innerText(), /1,000 of 1,000 scheduled looks/);
   assert.match(await page.locator('#replay-schedule').innerText(), /500 A wins and 500 B wins/);
+  assert.equal(await page.locator('[data-look-power]').count(), 4);
+  assert.deepEqual(await page.locator('[data-look-power]').allInnerTexts(), Array(4).fill('>99.99%'));
+  const chartJump = page.getByRole('spinbutton', { name: 'Jump to scheduled look (discordant pairs)' });
+  await chartJump.fill('997');
+  await chartJump.press('Enter');
+  assert.equal(await page.getByRole('slider', { name: 'Inspect look' }).getAttribute('aria-valuetext'), '997 discordant pairs');
+  await page.getByText('Scheduled look details').click();
+  const replayJump = page.getByRole('spinbutton', { name: 'Jump to observed look (discordant pairs)' });
+  await replayJump.fill('1000');
+  await replayJump.press('Enter');
+  assert.equal(await page.locator('#replay-rows tr:focus td').first().innerText(), '1,000');
+  assert.equal(await page.locator('#page-summary').innerText(), '997-1,000 of 1,000');
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+    'The maximum-horizon chart and replay details must fit a 360 px viewport.');
   await file.setInputFiles({
     name: 'one-row-too-many.csv', mimeType: 'text/csv',
     buffer: Buffer.from('a,b\n' + '1,0\n'.repeat(100001)),
@@ -578,7 +642,7 @@ try {
     ['Crossing cards and look navigation', checkCrossingNavigation],
     ['Design and replay CSV parity', checkReplayExport],
     ['Input bounds and numerical precision', checkPrecision],
-    ['CSV byte and row limits', checkReplayLimits],
+    ['CSV byte and row limits', checkReplayLimits, { viewport: { width: 360, height: 780 } }],
     ['Mobile layout and method page', checkMobileMethod, { viewport: { width: 360, height: 780 } }],
   ];
   let failures = 0;

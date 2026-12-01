@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Distinguished rounded probability endpoints from exact certainty or impossibility and showed A- and B-favoring first-crossing power alongside two-sided totals in the browser.
+- Labeled the applied audit horizon and distinguished the replay window from each rule's stop. Added numeric look navigation, undo for example replacement, and a restore action for the default plan and replay.
+- Moved canvas drawing into a dedicated module and refreshed the audit and replay screenshots.
+- Regression-tested the 20- and 250-case planning examples, documented the uncapped expected discordance count, and added a reproducible gsDesign comparison with identical boundaries.
+
 - Added opt-in replay CSV export, a shared policy label list, and links from rejection cards to their scheduled-look details.
 - Protected draft inputs while the crossing preset loads and added worker timeout and message-error recovery with browser regressions.
 - Added a runnable multi-look planning example and clarified the paired-classifier example, terminal power labels, and replay interfaces.
