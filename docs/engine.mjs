@@ -250,6 +250,7 @@ export function replay(pairs, result) {
   const rows = [];
   let aWins = 0;
   let discordant = 0;
+  let monitoredAWins = 0;
 
   for (const [index, pair] of pairs.entries()) {
     if (!Array.isArray(pair) || pair.length !== 2 || !pair.every(value => value === 0 || value === 1)
@@ -260,6 +261,7 @@ export function replay(pairs, result) {
     if (a === b) continue;
     discordant++;
     aWins += a;
+    if (discordant <= config.horizon) monitoredAWins += a;
     const lookIndex = rows.length;
     if (discordant !== looks[lookIndex]) continue;
 
@@ -277,13 +279,16 @@ export function replay(pairs, result) {
       }
     }
   }
+  const monitored = Math.min(discordant, config.horizon);
   return {
     pairCount: pairs.length,
     concordant: pairs.length - discordant,
     discordant,
     aWins,
     bWins: discordant - aWins,
-    monitored: Math.min(discordant, config.horizon),
+    monitored,
+    monitoredAWins,
+    monitoredBWins: monitored - monitoredAWins,
     firstCrossings,
     rows,
   };

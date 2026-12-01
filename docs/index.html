@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Crosslook audits the false-positive cost of peeking at paired binary experiments using exact boundary crossing probabilities.">
+  <meta name="description" content="Crosslook audits the false-positive cost of peeking at paired binary experiments by counting null paths exactly.">
   <meta name="theme-color" content="#f7f7f0">
   <title>Crosslook | The cost of peeking</title>
   <link rel="icon" type="image/png" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAYUlEQVR4nGNgQALiqrr/6YEZsAF6WY7VEfS2HMURA2U53BGjDhh1wKgDqGnYx448OB51wKgDaO6A798/wPGoA0YdQHMHYLNs1AGjDhjwXEAtPOqAgXfAgHfNBkXndCC75wC07DBS/lJihgAAAABJRU5ErkJggg==">
@@ -31,11 +31,12 @@
       <h1 id="headline">How much does<br class="intro-break"> peeking cost<span class="headline-question">?</span></h1>
       <div class="intro-copy">
         <p>Compare what happens when you check a paired binary experiment at every look, wait until the end, or use a rule designed for repeated monitoring.</p>
-        <p class="intro-context">Exact finite-horizon probabilities for matched evaluations. Runs entirely in your browser.</p>
+        <p class="intro-context">Exact null path counts, with probabilities displayed as rounded values. The audit runs entirely in your browser.</p>
       </div>
     </section>
 
-    <section class="metrics" aria-label="False-positive probability by policy" id="metrics">
+    <h2 class="metrics-heading" id="metrics-title">False-positive risk under the null</h2>
+    <section class="metrics" aria-labelledby="metrics-title" id="metrics">
       <div class="metric" data-policy="naive"><span class="metric-label">Repeated peeking</span><strong data-metric="naive">&mdash;</strong><span class="metric-note">Ordinary p-value at each look</span></div>
       <div class="metric" data-policy="fixed"><span class="metric-label">Final look only</span><strong data-metric="fixed">&mdash;</strong><span class="metric-note">Same p-value, one test</span></div>
       <div class="metric" data-policy="spending"><span class="metric-label">Alpha spending</span><strong data-metric="spending">&mdash;</strong><span class="metric-note">Prebudgeted false positives</span></div>
@@ -66,7 +67,7 @@
           <input id="look-slider" type="range" min="0" max="0" value="0" aria-describedby="chart-summary">
           <output id="look-number" for="look-slider">&mdash;</output>
         </div>
-        <p id="chart-summary" class="sr-only"></p>
+        <p id="chart-summary" class="sr-only" aria-live="polite" aria-atomic="true"></p>
         <ul id="chart-legend" class="chart-legend" aria-label="Probabilities through the selected look"></ul>
       </article>
 
@@ -82,12 +83,13 @@
             <input id="alpha" name="alpha" type="number" required min="1" max="20" step="any" inputmode="decimal" value="5">
             <span aria-hidden="true">%</span>
           </div>
-          <label for="alternative">Alternative A win rate</label>
+          <label for="alternative">Alternative A win rate <small>among discordances</small></label>
           <div class="input-unit">
             <input id="alternative" name="alternative" type="number" required min="0" max="100" step="any" inputmode="decimal" value="60">
             <span aria-hidden="true">%</span>
           </div>
           <button class="button primary" type="submit">Update audit <span aria-hidden="true">&rarr;</span></button>
+          <p class="design-note">Choose these settings before viewing outcomes.</p>
           <p id="design-error" class="error" role="alert" hidden></p>
           <p id="design-summary" class="design-summary" aria-live="polite"></p>
         </form>
@@ -106,21 +108,24 @@
       <div class="replay-card">
         <div class="import-row">
           <div>
-            <label for="csv-input">Open a paired CSV</label>
+            <strong>Open a paired CSV</strong>
             <p id="csv-help">Use columns <code>a,b</code> with 0 or 1 outcomes, one pair per row in observation order.</p>
           </div>
-          <input id="csv-input" type="file" accept=".csv,text/csv" aria-describedby="csv-help">
+          <button id="select-csv" class="button secondary" type="button" aria-describedby="csv-help">Choose CSV file</button>
+          <input id="csv-input" type="file" accept=".csv,text/csv" hidden>
         </div>
+        <p class="replay-guidance">Crossings are exploratory when you choose or change the design after seeing the outcomes.</p>
         <p id="replay-error" class="error" role="alert" hidden></p>
         <p id="source-label" class="source-label" aria-live="polite"></p>
 
+        <h3 class="file-totals-title">Full file totals</h3>
         <dl class="pair-counts" id="pair-counts"></dl>
         <p id="replay-schedule" class="schedule-note"></p>
         <div id="crossing-cards" class="crossing-cards" aria-label="First rejection by policy"></div>
 
         <details id="replay-details">
           <summary>Scheduled look details</summary>
-          <p class="table-note">Ordinary p-values and e-values use all observations through each look. The last column marks each policy's first crossing.</p>
+          <p class="table-note">P-values and e-values are rounded for display. Each first crossing includes its exact, inclusive A-win cutoff.</p>
           <div class="table-wrap" tabindex="0" role="region" aria-label="Scheduled look results">
             <table>
               <caption class="sr-only">Observed scheduled looks, paired outcomes and first rejections</caption>

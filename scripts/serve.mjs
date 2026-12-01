@@ -2,8 +2,8 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 
 const port = Number(process.env.PORT ?? 4173);
-if (!Number.isInteger(port) || port < 1 || port > 65535) {
-  throw new RangeError('PORT must be a whole number from 1 to 65535.');
+if (!Number.isInteger(port) || port < 0 || port > 65535) {
+  throw new RangeError('PORT must be a whole number from 0 to 65535.');
 }
 
 const assets = new Map([
@@ -49,5 +49,5 @@ const server = createServer(async (request, response) => {
 });
 
 server.listen(port, '127.0.0.1', () => {
-  console.log(`Crosslook is available at http://127.0.0.1:${port}/`);
+  console.log(`Crosslook is available at http://127.0.0.1:${server.address().port}/`);
 });

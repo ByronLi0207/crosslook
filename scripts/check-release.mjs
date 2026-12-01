@@ -1,57 +1,156 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { lstatSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const root = fileURLToPath(new URL('../', import.meta.url));
-const git = args => execFileSync('git', args, { cwd: root, encoding: 'utf8' });
-const files = new Set(git(['ls-files', '--cached', '--others', '--exclude-standard', '-z'])
-  .split('\0').filter(Boolean));
+const root = realpathSync(fileURLToPath(new URL('../', import.meta.url)));
+const git = (args, options = {}) => execFileSync('git', ['--no-replace-objects', ...args], {
+  cwd: root, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], maxBuffer: 128 * 1024 ** 2,
+  ...options,
+});
+const nulFields = value => value.split('\0').filter(Boolean);
 const cjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}\u3000-\u303f\uff00-\uffef]/gu;
-const privatePath = /\/(?:Users|home)\//g;
+const privatePaths = [
+  /(?<![A-Z0-9._/-])(?:file:\/\/)?\/(?:Users|home|root|Volumes|(?:private\/)?var\/folders)\//gi,
+  /(?<![A-Z0-9_])[A-Z]:[\\/]+[A-Z0-9_.-]/gi,
+  /\\\\[A-Z0-9_.-]+[\\/]+[A-Z0-9_.$-]+/gi,
+];
 const email = /[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)+/gi;
+const credentials = [
+  /\b(?:gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{82})\b/g,
+  /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g,
+  /\bxox[baprs]-[A-Za-z0-9-]{20,}\b/g,
+  /\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}\b/g,
+  /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/g,
+];
 const allowedCommitEmail = ['noreply', 'example.com'].join('@');
 const terms = (process.env.CROSSLOOK_PRIVATE_TERMS ?? '')
   .split(/\r?\n/).map(term => term.trim().toLowerCase()).filter(Boolean);
-const decoder = new TextDecoder('utf-8', { fatal: true });
-const totals = { cjk: 0, paths: 0, emails: 0, names: 0, identities: 0 };
+const utf8 = new TextDecoder('utf-8', { fatal: true });
+const totals = { cjk: 0, paths: 0, emails: 0, names: 0, credentials: 0, identities: 0 };
+const seenBlobs = new Set();
+const seenNames = new Set();
 
-function scan(label, text, history = false) {
+function scan(label, text, placeholderEmailAllowed = false) {
   const lower = text.toLowerCase();
   const hits = {
     cjk: [...text.matchAll(cjk)].length,
-    paths: [...text.matchAll(privatePath)].length,
+    paths: privatePaths.reduce((count, pattern) => count + [...text.matchAll(pattern)].length, 0),
     emails: [...text.matchAll(email)]
-      .filter(match => !(history && match[0] === allowedCommitEmail)).length,
+      .filter(match => !(placeholderEmailAllowed && match[0] === allowedCommitEmail)).length,
     names: terms.filter(term => lower.includes(term)).length,
+    credentials: credentials.reduce((count, pattern) => count + [...text.matchAll(pattern)].length, 0),
   };
   for (const [kind, count] of Object.entries(hits)) totals[kind] += count;
   if (Object.values(hits).some(Boolean)) console.error(`Release scan flagged ${label}.`);
 }
 
-for (const file of files) {
-  scan('a tracked or visible file name', file);
-  const content = readFileSync(new URL(file.split('/').map(encodeURIComponent).join('/'),
-    new URL('../', import.meta.url)));
-  if (content.includes(0)) {
-    // Scan ASCII disclosures in binary assets without inventing CJK characters from image bytes.
-    scan('a binary asset', content.toString('latin1'));
+function scanBlob(label, id, contents) {
+  if (seenBlobs.has(id)) return;
+  seenBlobs.add(id);
+  let text;
+  if ((contents[0] === 0xff && contents[1] === 0xfe)
+    || (contents[0] === 0xfe && contents[1] === 0xff)) {
+    const encoding = contents[0] === 0xff ? 'utf-16le' : 'utf-16be';
+    text = new TextDecoder(encoding).decode(contents);
   } else {
-    scan('a text file', decoder.decode(content));
+    try {
+      text = contents.includes(0) ? contents.toString('latin1') : utf8.decode(contents);
+    } catch {
+      text = contents.toString('latin1');
+    }
+  }
+  scan(label, text);
+}
+
+function scanName(name) {
+  if (seenNames.has(name)) return;
+  seenNames.add(name);
+  scan('a file name', name);
+}
+
+function scanGitBlob(id) {
+  if (!seenBlobs.has(id)) {
+    scanBlob(`Git blob ${id.slice(0, 12)}`, id, git(['cat-file', 'blob', id], { encoding: null }));
   }
 }
 
-if (git(['rev-list', '--all', '--count']).trim() !== '0') {
+function scanHistory(contributor) {
+  const objects = git(['rev-list', '--objects', '--no-object-names', '--all']).trim();
+  let historicalBlobs = 0;
+  if (objects) {
+    const types = git(['cat-file', '--batch-check=%(objectname) %(objecttype)'], { input: objects + '\n' });
+    for (const entry of types.trim().split('\n')) {
+      const [id, type] = entry.split(' ');
+      if (type !== 'blob') continue;
+      historicalBlobs++;
+      scanGitBlob(id);
+    }
+  }
+
+  // Every root tree can record another name for an already-seen blob.
+  const trees = new Set(git(['log', '--all', '--format=%T']).trim().split('\n').filter(Boolean));
+  for (const tree of trees) {
+    for (const name of nulFields(git(['ls-tree', '-r', '-z', '--name-only', tree]))) scanName(name);
+  }
   scan('commit messages', git(['log', '--all', '--format=%B']));
-  const identities = git(['log', '--all', '--format=%an%x09%ae%x09%cn%x09%ce']).trim().split('\n');
-  const allowed = ['{{AUTHOR}}', allowedCommitEmail, '{{AUTHOR}}', allowedCommitEmail].join('\t');
-  totals.identities = identities.filter(identity => identity !== allowed).length;
-  scan('commit identities', identities.join('\n'), true);
+  if (!contributor) {
+    const identities = git(['log', '--all', '--format=%an%x09%ae%x09%cn%x09%ce']).trim()
+      .split('\n').filter(Boolean);
+    const allowed = ['{{AUTHOR}}', allowedCommitEmail, '{{AUTHOR}}', allowedCommitEmail].join('\t');
+    totals.identities = identities.filter(identity => identity !== allowed).length;
+    scan('commit identities', identities.join('\n'), true);
+  }
+  return historicalBlobs;
 }
 
-console.log(`Files scanned: ${files.size}`);
-console.log(`CJK characters: ${totals.cjk}`);
-console.log(`Local path matches: ${totals.paths}`);
-console.log(`Unexpected email matches: ${totals.emails}`);
-console.log(`Private-term matches (${terms.length} supplied): ${totals.names}`);
-console.log(`Unexpected commit identities: ${totals.identities}`);
-if (Object.values(totals).some(Boolean)) process.exitCode = 1;
+function scanWorktree() {
+  for (const entry of nulFields(git(['ls-files', '--stage', '-z']))) {
+    const [mode, id] = entry.slice(0, entry.indexOf('\t')).split(' ');
+    if (mode !== '160000') scanGitBlob(id);
+  }
+
+  const algorithm = git(['rev-parse', '--show-object-format']).trim();
+  const files = new Set(nulFields(git(['ls-files', '--cached', '--others', '--exclude-standard', '-z'])));
+  for (const file of files) {
+    scanName(file);
+    const path = join(root, file);
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    if (!stat?.isFile() && !stat?.isSymbolicLink()) continue;
+    const parent = relative(root, realpathSync(dirname(path)));
+    if (parent.split(/[\\/]/)[0] === '..' || isAbsolute(parent)) continue;
+    const bytes = stat.isSymbolicLink() ? readlinkSync(path, { encoding: 'buffer' }) : readFileSync(path);
+    const id = createHash(algorithm).update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+    scanBlob('a working file', id, bytes);
+  }
+  return files.size;
+}
+
+function main() {
+  const args = process.argv.slice(2);
+  if (args.length > 1 || (args.length === 1 && args[0] !== '--contributor')) {
+    console.error('Usage: npm run check:release -- [--contributor]');
+    return 2;
+  }
+  const contributor = args[0] === '--contributor';
+  const historicalBlobs = scanHistory(contributor);
+  const fileCount = scanWorktree();
+  console.log(`Files scanned: ${fileCount}`);
+  console.log(`Reachable historical blobs scanned: ${historicalBlobs}`);
+  console.log(`CJK characters: ${totals.cjk}`);
+  console.log(`Local path matches: ${totals.paths}`);
+  console.log(`Unexpected email matches: ${totals.emails}`);
+  console.log(`Private-term matches (${terms.length} supplied): ${totals.names}`);
+  console.log(`Credential pattern matches: ${totals.credentials}`);
+  console.log(contributor ? 'Commit identity check: skipped in contributor mode.'
+    : `Unexpected commit identities: ${totals.identities}`);
+  return Object.values(totals).some(Boolean) ? 1 : 0;
+}
+
+try {
+  process.exitCode = main();
+} catch {
+  console.error('Release scan could not read the complete Git or working-tree data.');
+  process.exitCode = 2;
+}

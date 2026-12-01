@@ -129,6 +129,10 @@ test('replay uses scheduled discordances, maps to pair rows and respects the hor
   assert.equal(full.aWins, 8);
   assert.equal(full.bWins, 1);
   assert.equal(full.monitored, 6);
+  assert.equal(full.monitoredAWins, 6);
+  assert.equal(full.monitoredBWins, 0);
+  assert.equal(partial.monitoredAWins, 5);
+  assert.equal(partial.monitoredBWins, 0);
   assert.deepEqual(full.rows.map(row => [row.n, row.pairIndex]), [[5, 6], [6, 7]]);
   assert.deepEqual(full.firstCrossings.fixed, { n: 6, pairIndex: 7, aWins: 6 });
   assert.deepEqual(replay([[0, 0], [1, 1]], result).rows, []);

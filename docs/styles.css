@@ -198,13 +198,13 @@ h1 {
   list-style: none;
   border-top: 1px solid var(--rule);
 }
-.chart-legend li { display: grid; grid-template-columns: .9rem 1fr; align-items: center; gap: .12rem .32rem; padding: .65rem .15rem 0; }
+.chart-legend li { display: grid; grid-template-columns: 1.3rem 1fr; align-items: center; gap: .12rem .32rem; padding: .65rem .15rem 0; }
 .chart-legend .legend-label { font-size: .73rem; white-space: normal; }
 .chart-legend strong { grid-column: 2; font-size: .95rem; line-height: 1; font-variant-numeric: tabular-nums; }
-.legend-line { width: .8rem; border-top: 2px solid var(--policy); }
-[data-policy="fixed"] .legend-line,
-[data-policy="anytime"] .legend-line { border-top-style: dashed; }
-[data-policy="spending"] .legend-line { border-top-style: dotted; }
+.legend-line { width: 100%; height: 2px; background: var(--policy); }
+[data-policy="fixed"] .legend-line { background: repeating-linear-gradient(90deg, var(--policy) 0 6px, transparent 6px 10px); }
+[data-policy="anytime"] .legend-line { background: repeating-linear-gradient(90deg, var(--policy) 0 9px, transparent 9px 13px); }
+[data-policy="spending"] .legend-line { background: repeating-linear-gradient(90deg, var(--policy) 0 2px, transparent 2px 5px); }
 
 .design-card { background: #eef1e8; }
 #design-form { display: flex; flex-direction: column; align-items: stretch; }
@@ -274,7 +274,7 @@ h1 {
 .section-heading p { margin-top: .2rem; }
 .section-heading .button { flex-shrink: 0; }
 .replay-card { padding: clamp(.8rem, 2.1vw, 1.4rem); }
-.import-row label { display: block; font-size: .88rem; font-weight: 750; }
+.import-row strong { display: block; font-size: .88rem; font-weight: 750; }
 .import-row p, .schedule-note, .table-note { color: var(--muted); font-size: .82rem; }
 .import-row input {
   width: min(100%, 250px);
@@ -372,3 +372,7 @@ footer { margin-top: clamp(1.8rem, 4vw, 3.5rem); color: var(--muted); border-top
   #risk-chart { margin-top: .35rem; }
   #design-form label small { display: block; margin-left: 0; }
 }
+
+.metrics-heading { margin: 0 0 .55rem; color: var(--muted); font-size: .9rem; letter-spacing: 0; }
+.design-note, .replay-guidance { color: var(--muted); font-size: .8rem; margin-top: .65rem; }
+.file-totals-title { margin-top: .75rem; font-size: .86rem; }

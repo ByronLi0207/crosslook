@@ -24,7 +24,7 @@ const policyKeys = Object.keys(policyLabels);
 const number = new Intl.NumberFormat('en-US');
 const percent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 2, minimumFractionDigits: 2 });
 const axisPercent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 2 });
-const statistic = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 4 });
+const statistic = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 6 });
 const PAGE_SIZE = 12;
 const MAX_CSV_BYTES = 4 * 1024 * 1024;
 
@@ -67,7 +67,7 @@ function probability(value) {
 
 function formatStatistic(value) {
   return value !== 0 && (value < 0.0001 || value >= 10000)
-    ? value.toExponential(2)
+    ? value.toExponential(5)
     : statistic.format(value);
 }
 
@@ -91,8 +91,8 @@ function selectedProbability(key) {
 
 function describeScenario() {
   byId('chart-description').textContent = scenario === 'null'
-    ? 'Cumulative rejection probability when A and B are equally likely to win.'
-    : `Cumulative rejection probability when A wins ${axisPercent.format(currentAudit.config.alternative)} of discordant pairs.`;
+    ? 'Cumulative false-positive risk when A and B are equally likely to win.'
+    : `Cumulative rejection probability when A wins ${formatAppliedPercent(currentAudit.config.alternative)} of discordant pairs. Power is computed in binary64. The rules attain different false-positive rates.`;
 }
 
 function updateInspection(index) {
@@ -185,7 +185,7 @@ function drawChart() {
     context.lineTo(right, targetY);
     context.stroke();
     context.setLineDash([]);
-    const label = `${axisPercent.format(alpha)} target`;
+    const label = `${formatAppliedPercent(alpha)} target`;
     const labelWidth = context.measureText(label).width;
     context.fillStyle = '#fffef9';
     context.fillRect(left + 5, targetY - 17, labelWidth + 5, 14);
@@ -243,9 +243,7 @@ function showAudit(result) {
   updateInspection(result.looks.length - 1);
   describeDesign();
   const { horizon, stride, alpha, alternative } = result.config;
-  const target = scaleDecimal(String(alpha), 2);
-  const winRate = scaleDecimal(String(alternative), 2);
-  byId('export-design').textContent = `Applied design uses ${number.format(horizon)} discordant pairs, a look stride of ${number.format(stride)}, a ${target}% target and a ${winRate}% alternative A win rate.`;
+  byId('export-design').textContent = `Applied design uses ${number.format(horizon)} discordant pairs, a look stride of ${number.format(stride)}, a ${formatAppliedPercent(alpha)} target and a ${formatAppliedPercent(alternative)} alternative A win rate.`;
 }
 
 function describeDesign() {
@@ -269,7 +267,7 @@ function crossingDescription(crossing, reachedHorizon, finalOnly) {
 function showReplay() {
   currentReplay = replay(pairs, currentAudit);
   pageIndex = 0;
-  const { pairCount, concordant, discordant, aWins, bWins, monitored, firstCrossings, rows } = currentReplay;
+  const { pairCount, concordant, discordant, aWins, bWins, monitored, monitoredAWins, monitoredBWins, firstCrossings, rows } = currentReplay;
   const horizon = currentAudit.config.horizon;
   byId('source-label').textContent = `Loaded: ${source}`;
   const counts = [['Total pairs', pairCount], ['Concordant', concordant], ['Discordant', discordant], ['A wins', aWins], ['B wins', bWins]];
@@ -283,7 +281,10 @@ function showReplay() {
   const horizonNote = monitored < horizon
     ? `The planned horizon of ${number.format(horizon)} discordant pairs has not been reached.`
     : `Monitoring stops at ${number.format(horizon)} discordant pairs.`;
-  byId('replay-schedule').textContent = `${number.format(rows.length)} of ${number.format(currentAudit.looks.length)} scheduled ${lookLabel} observed. ${horizonNote}`;
+  const monitoredSplit = discordant > monitored
+    ? ` Through the planned horizon: ${number.format(monitoredAWins)} A wins and ${number.format(monitoredBWins)} B wins.`
+    : '';
+  byId('replay-schedule').textContent = `${number.format(rows.length)} of ${number.format(currentAudit.looks.length)} scheduled ${lookLabel} observed. ${horizonNote}${monitoredSplit}`;
 
   byId('crossing-cards').replaceChildren(...policyKeys.map((key) => {
     const card = element('article', '', 'crossing-card');
@@ -302,12 +303,16 @@ function showReplayPage() {
   const first = pageIndex * PAGE_SIZE;
   const last = Math.min(first + PAGE_SIZE, rows.length);
   const body = byId('replay-rows');
-  const displayRows = rows.slice(first, last).map(({ n, pairIndex, aWins, pValue, logEValue }) => {
-    const crossed = policyKeys.filter((key) => firstCrossings[key]?.n === n);
+  const displayRows = rows.slice(first, last).map(({ n, pairIndex, aWins, pValue, logEValue }, displayIndex) => {
+    const crossingIndex = first + displayIndex;
+    const crossed = policyKeys.filter(key => firstCrossings[key]?.n === n).map(key => {
+      const { lower, upper } = currentAudit.policies[key].rows[crossingIndex];
+      return `${policyLabels[key]} (A wins ≤ ${lower} or ≥ ${upper})`;
+    });
     const cells = [
       number.format(n), number.format(pairIndex), number.format(aWins),
       formatStatistic(pValue), formatStatistic(Math.exp(logEValue)),
-      crossed.map((key) => policyLabels[key]).join(', ') || 'None',
+      crossed.join('; ') || 'None',
     ];
     const row = element('tr');
     row.append(...cells.map((value) => element('td', value)));
@@ -336,6 +341,10 @@ function syncForm(config) {
 function scaleDecimal(value, power) {
   const [coefficient, exponent = '0'] = value.split(/[eE]/);
   return Number(`${coefficient}e${Number(exponent) + power}`);
+}
+
+function formatAppliedPercent(value) {
+  return `${scaleDecimal(String(value), 2)}%`;
 }
 
 function designFromInputs() {
@@ -438,6 +447,7 @@ chart.addEventListener('pointermove', (event) => {
   if (event.pointerType === 'mouse') inspectPointer(event);
 });
 new ResizeObserver(drawChart).observe(chart);
+byId('select-csv').addEventListener('click', () => fileInput.click());
 fileInput.addEventListener('change', readFile);
 byId('demo-button').addEventListener('click', loadDemo);
 byId('export-button').addEventListener('click', downloadAudit);

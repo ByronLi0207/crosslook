@@ -2,11 +2,13 @@
 
 Crosslook computes how often a paired binary experiment would stop on a false positive under four monitoring rules, and replays ordered pairs in your browser.
 
+[Open the local demo](http://127.0.0.1:4173/crosslook/) after running `npm start`. [Read the method locally](http://127.0.0.1:4173/crosslook/method.html) or see [GitHub Pages setup](#github-pages).
+
 ![Crosslook running its default audit. The cumulative probability of a false positive reaches 22.73% for repeated peeking and 3.52% for the final look only.](assets/crosslook.png)
 
-At a nominal **5%** level, testing after every discordance through 100 discordances rejects **22.73%** of the time under the null. Testing at the final look alone rejects **3.52%** of the time. These are first-crossing probabilities computed by finite-state enumeration. They have no Monte Carlo error.
+At a nominal **5%** level, testing after every discordance through 100 discordances rejects **22.73%** of the time under the null. Testing at the final look alone rejects **3.52%** of the time. Crosslook counts first-crossing paths exactly under the null, then rounds probabilities for display. Alternative probabilities use binary64 weights.
 
-Use Crosslook when two systems are scored on the same cases, or when a matched study records two binary outcomes per unit. It shows the cumulative risk of repeated testing, the power cost of controlling that risk, and the first rejection each policy would have recorded on the same observed sequence.
+Use Crosslook when two systems are scored on the same cases, or when a matched study records two binary outcomes per unit. It shows the cumulative risk of repeated testing, the power each rule attains at its attained false-positive rate, and the first rejection each policy would have recorded on the same observed sequence.
 
 ## Quick start
 
@@ -24,6 +26,8 @@ To run the default numerical example from the repository root:
 npm run demo
 ```
 
+All four rules use a nominal 5% target in this scenario. They attain different false-positive rates, so the power column compares the rules as configured.
+
 | Policy | False-positive probability | Power at a 60% A-win rate |
 |---|---:|---:|
 | Final look only | 3.52% | 46.21% |
@@ -32,6 +36,8 @@ npm run demo
 | Anytime-valid e-process | 2.76% | 23.57% |
 
 The default synthetic sequence starts with six A wins before balancing out to equal discordant wins at the horizon. Repeated peeking first rejects on discordance 6, corresponding to pair 8. The other rules never reject on this replay.
+
+![The built-in replay shows repeated peeking rejecting at look 6, pair 8. The other rules have no observed rejection.](assets/replay.png)
 
 ## Work with your own pairs
 
@@ -45,9 +51,17 @@ a,b
 0,0
 ```
 
-A discordance is a pair where A and B differ. Concordances remain in the original pair count. A look happens after a scheduled number of **discordant** pairs, and the horizon is always a scheduled look. Replay shows the first crossing by policy, the original one-based pair index, and the ordinary p-value and e-value at observed looks. It uses the planned horizon even when the file ends early.
+A discordance is a pair where A and B differ. Concordances remain in the original pair count. A look happens after a scheduled number of **discordant** pairs, and the horizon is always a scheduled look. Replay shows the first crossing by policy, the original one-based pair index, and the ordinary p-value and e-value at observed looks. It uses the planned horizon even when the file ends early. The table shows rounded statistics beside exact, inclusive first-crossing cutoffs. Design choices made after seeing outcomes make the replay exploratory.
 
 The browser reads CSV files in memory. **Download audit CSV** exports the design settings, inclusive A-win cutoffs, first-crossing probability, and cumulative probability under the null and alternative. Imported rows and filenames are absent from the export. Generate the same default audit in a terminal with `npm run --silent demo -- --csv > audit.csv`.
+
+Run a custom design or replay from a terminal. Alpha and the alternative A-win probability are fractions.
+
+```sh
+npm run demo -- --horizon 100 --stride 5 --alpha 0.05 --alternative 0.6 --pairs pairs.csv
+```
+
+Run `npm run demo -- --help` for options. Add `--csv` and use `npm run --silent` to write only design rows.
 
 ## Rules and assumptions
 
@@ -63,7 +77,7 @@ The null dynamic program uses arbitrary-precision counts and exact threshold com
 
 `npm test` runs an exhaustive short-path check and tests boundaries, replay, CSV, and numerical results. The checked-in base R fixture uses `binom.test`, `pbinom`, `lbeta`, and an independently written survivor convolution for seven configurations. One test reproduces the two-sided exact p-value of 0.0703 (rounded) from Fagerland et al.'s worked example. [Primary paper](https://doi.org/10.1186/1471-2288-13-91).
 
-GitHub Actions runs the test suite, default example, and release scan on Ubuntu for Node 22 and 24. Local development uses no npm packages. R is optional and only needed to regenerate the fixture. See [CONTRIBUTING.md](CONTRIBUTING.md).
+GitHub Actions runs the test suite, default example, and release scan on Ubuntu for Node 22 and 24. A separate Chromium smoke job verifies the static app and CSV workflow at a Pages-style subpath. Running the app, numerical demo, and Node tests requires zero npm dependencies. R is optional and only needed to regenerate the fixture. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Related tools
 
@@ -75,7 +89,7 @@ GitHub Actions runs the test suite, default example, and release scan on Ubuntu 
 
 ## GitHub Pages
 
-The entire site lives under `docs/`, with relative asset links and no build step. In a published repository, select **Deploy from a branch** in **Settings → Pages** and choose **main** and **/docs**. The project URL will be `https://{{GITHUB_USER}}.github.io/crosslook/` if the repository is named `crosslook`. [GitHub Pages publishing instructions](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site).
+The entire site lives under `docs/`, with relative asset links and no build step. In a published repository, select **Deploy from a branch** in **Settings → Pages** and choose **main** and **/docs**. The project URL will be `https://{{GITHUB_USER}}.github.io/crosslook/` if the repository is named `crosslook`. The Pages deployment serves the method at `method.html` under the same project path. [GitHub Pages publishing instructions](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site).
 
 ## Citation and license
 

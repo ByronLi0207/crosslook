@@ -1,8 +1,10 @@
 # Contributing
 
 Crosslook uses native JavaScript modules in the browser and Node.js 22 or later.
-There are no npm dependencies. Serve the site with `npm start` and run the
-checks with `npm test`, `npm run demo`, and `npm run check:release`.
+There are no runtime npm dependencies. Serve the site with `npm start` and run
+the checks with `npm test`, `npm run demo`, and
+`npm run check:release -- --contributor`. This is the scan mode used in CI
+and accepts contributors' ordinary Git author and committer identities.
 
 Use small changes with a deterministic example for changes to statistical
 behavior. Keep probability and boundary calculations in `docs/engine.mjs`
@@ -20,3 +22,28 @@ Rscript --vanilla scripts/generate-reference.R
 Use synthetic pairs in reproducers and examples. Reports work best when they
 include the four design settings, a small input, the observed behavior, and
 the expected behavior.
+
+## Browser smoke check
+
+Install the development tools and the Chromium headless shell to run the
+same browser checks as CI.
+
+```sh
+npm ci
+npm exec -- playwright install --only-shell chromium
+npm run test:browser
+```
+
+With Chrome already installed, set `CROSSLOOK_BROWSER_CHANNEL=chrome` when
+running the smoke check. The script starts a temporary loopback server.
+
+## Release checks
+
+Run `npm run check:release` in a checkout with the full history before preparing
+the release. Both scan modes check files, staged bytes, reachable historical
+blobs and paths, and commit messages. The release mode also checks the required
+placeholder author and committer identity. A release operator can supply
+specific private names locally through the newline-separated
+`CROSSLOOK_PRIVATE_TERMS` environment variable. Additions such as screenshots
+need a visual pass for visible non-English text, private details, or machine
+paths that byte-level scanning cannot read from pixels.
