@@ -7,7 +7,14 @@ export const DEFAULT_CONFIG = Object.freeze({
   alternative: 0.6,
 });
 
-const POLICY_NAMES = ['fixed', 'naive', 'spending', 'anytime'];
+export const POLICY_LABELS = Object.freeze({
+  fixed: 'Final look only',
+  naive: 'Repeated peeking',
+  spending: 'Alpha spending',
+  anytime: 'Anytime-valid',
+});
+
+const POLICY_NAMES = Object.keys(POLICY_LABELS);
 const MAX_DECIMAL_LENGTH = 2048;
 const MAX_SIGNIFICANT_DIGITS = 128;
 const MAX_DECIMAL_EXPONENT = 1000;
@@ -405,18 +412,39 @@ export function noCrossingStatus(policy, observedLooks, reachedHorizon) {
   return 'No rejection at observed looks';
 }
 
+function csvSettings({ horizon, stride, alpha, alternative }) {
+  return [horizon, stride, scaleDecimal(alpha), scaleDecimal(alternative)];
+}
+
 export function auditCsv({ config, policies }) {
   const lines = [
     'horizon,stride,alpha,alternative,policy,discordances,lower_a_wins,upper_a_wins,null_first,null_cumulative,alt_first,alt_cumulative',
   ];
-  const { horizon, stride, alpha, alternative } = config;
-  const alphaText = scaleDecimal(alpha);
-  const alternativeText = scaleDecimal(alternative);
+  const settings = csvSettings(config);
   for (const name of POLICY_NAMES) {
     for (const row of policies[name].rows) {
       lines.push([
-        horizon, stride, alphaText, alternativeText, name, row.n, row.lower, row.upper,
+        ...settings, name, row.n, row.lower, row.upper,
         row.nullFirst, row.nullCumulative, row.altFirst, row.altCumulative,
+      ].join(','));
+    }
+  }
+  return lines.join('\n') + '\n';
+}
+
+export function replayCsv({ config, policies }, observed) {
+  const lines = [
+    'horizon,stride,alpha,alternative,policy,discordances,look_reached,data_pair_index,a_wins,fixed_look_p_value,e_value,lower_a_wins,upper_a_wins,first_crossing',
+  ];
+  const settings = csvSettings(config);
+  for (const name of POLICY_NAMES) {
+    const first = observed.firstCrossings[name];
+    for (const [index, boundary] of policies[name].rows.entries()) {
+      const look = observed.rows[index];
+      lines.push([
+        ...settings, name, boundary.n, look !== undefined, look?.pairIndex, look?.aWins, look?.pValue,
+        look ? Math.exp(look.logEValue) : null,
+        boundary.lower, boundary.upper, look ? first?.n === boundary.n : null,
       ].join(','));
     }
   }

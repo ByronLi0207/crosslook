@@ -3,16 +3,12 @@ import { stat } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import {
   alternativeWeightNotice, audit, auditCsv, DEFAULT_CONFIG, demoPairs, formatProbability,
-  noCrossingStatus, parseAlternativeDecimal, parsePairsCsv, parseWholeNumber, replay, scaleDecimal,
+  noCrossingStatus, parseAlternativeDecimal, parsePairsCsv, parseWholeNumber, POLICY_LABELS,
+  replay, replayCsv, scaleDecimal,
 } from '../docs/engine.mjs';
 
 const MAX_CSV_BYTES = 4 * 1024 * 1024;
-const policyLabels = [
-  ['fixed', 'Final only'],
-  ['naive', 'Repeated'],
-  ['spending', 'Alpha spending'],
-  ['anytime', 'Anytime-valid'],
-];
+const policyColumnWidth = Math.max(...Object.values(POLICY_LABELS).map(label => label.length)) + 2;
 const help = `Usage: npm run --silent demo -- [options]
 
   --horizon <n>       Planned number of discordances (1-1000)
@@ -21,6 +17,7 @@ const help = `Usage: npm run --silent demo -- [options]
   --alternative <q>   A-win probability among discordances (0 <= q <= 1)
   --pairs <file>      Replay a local a,b CSV (up to 100,000 pairs and 4 MiB)
   --csv               Write the design results as CSV
+  --replay-csv        Write the replay results as CSV
   --help              Show these options
 
 Defaults: horizon 100, stride 1, alpha 0.05, alternative 0.60, synthetic pairs.
@@ -61,11 +58,12 @@ function printAudit(result) {
   const lookCount = result.looks.length;
   const lookLabel = lookCount === 1 ? 'look' : 'looks';
   console.log(`Target ${percentLabel(alpha)}; ${lookCount} ${lookLabel} through ${horizon} discordances.`);
-  console.log(`               False positive   Power at q=${decimalLabel(alternative)}`);
-  for (const [key, label] of policyLabels) {
+  console.log(`${' '.repeat(policyColumnWidth)}False positive   Power at q=${decimalLabel(alternative)}`);
+  for (const [key, label] of Object.entries(POLICY_LABELS)) {
     const { nullRisk, power } = result.policies[key];
-    console.log(label.padEnd(15) + formatProbability(nullRisk).padStart(14) + formatProbability(power).padStart(17));
+    console.log(label.padEnd(policyColumnWidth) + formatProbability(nullRisk).padStart(14) + formatProbability(power).padStart(17));
   }
+  console.log('q is the A-win probability among discordances. Power includes rejection in either direction, and rules can have different attained false-positive rates.');
 }
 
 function printReplay(observed, horizon, synthetic) {
@@ -73,12 +71,12 @@ function printReplay(observed, horizon, synthetic) {
   const source = synthetic ? 'Synthetic' : 'Local';
   console.log(`${source} replay: ${pairCount} input pairs, ${discordant} discordant, ${monitored} monitored, ${rows.length} scheduled looks reached.`);
   console.log(`Full-file A/B wins: ${aWins} A, ${bWins} B. Monitored A/B wins: ${monitoredAWins} A, ${monitoredBWins} B.`);
-  for (const [key, label] of policyLabels) {
+  for (const [key, label] of Object.entries(POLICY_LABELS)) {
     const crossing = firstCrossings[key];
     const status = crossing
       ? `First rejects at discordance ${crossing.n} (data pair ${crossing.pairIndex})`
       : noCrossingStatus(key, rows.length, monitored === horizon);
-    console.log(`${label.padEnd(15)}${status}`);
+    console.log(`${label.padEnd(policyColumnWidth)}${status}`);
   }
 }
 
@@ -91,6 +89,7 @@ async function main() {
       alternative: { type: 'string' },
       pairs: { type: 'string' },
       csv: { type: 'boolean' },
+      'replay-csv': { type: 'boolean' },
       help: { type: 'boolean' },
     },
   });
@@ -98,6 +97,9 @@ async function main() {
   if (values.help) {
     process.stdout.write(help);
     return;
+  }
+  if (values.csv && values['replay-csv']) {
+    throw new Error('Choose either --csv or --replay-csv.');
   }
 
   const config = {
@@ -114,8 +116,13 @@ async function main() {
     process.stdout.write(auditCsv(result));
     return;
   }
+  const observed = replay(input ?? demoPairs(), result);
+  if (values['replay-csv']) {
+    process.stdout.write(replayCsv(result, observed));
+    return;
+  }
   printAudit(result);
-  printReplay(replay(input ?? demoPairs(), result), config.horizon, input === null);
+  printReplay(observed, config.horizon, input === null);
 }
 
 try {
