@@ -55,6 +55,15 @@ test('synthetic replay prints all four policies with their own crossing or statu
   assert.match(run('--horizon', '101').stdout, /Final only +Final look not reached/);
 });
 
+test('synthetic replay at horizon six and alpha 0.20 reports each first rejection', () => {
+  const result = run('--horizon', '6', '--alpha', '0.20');
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Final only +First rejects at discordance 6 \(pair 8\)/);
+  assert.match(result.stdout, /Repeated +First rejects at discordance 4 \(pair 5\)/);
+  assert.match(result.stdout, /Alpha spending +First rejects at discordance 4 \(pair 5\)/);
+  assert.match(result.stdout, /Anytime-valid +First rejects at discordance 5 \(pair 6\)/);
+});
+
 test('CLI keeps decimal alpha on both sides of an exact threshold', () => {
   const flags = ['--horizon', '5', '--stride', '5'];
   for (const [alpha, mass] of [
