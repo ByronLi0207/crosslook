@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { inflateSync } from 'node:zlib';
 
 const root = realpathSync(fileURLToPath(new URL('../', import.meta.url)));
 const git = (args, options = {}) => execFileSync('git', ['--no-replace-objects', ...args], {
@@ -28,6 +29,10 @@ const allowedCommitEmail = ['noreply', 'example.com'].join('@');
 const terms = (process.env.CROSSLOOK_PRIVATE_TERMS ?? '')
   .split(/\r?\n/).map(term => term.trim().toLowerCase()).filter(Boolean);
 const utf8 = new TextDecoder('utf-8', { fatal: true });
+const pngSignature = Buffer.from('89504e470d0a1a0a', 'hex');
+const pngDepths = new Map([[0, [1, 2, 4, 8, 16]], [2, [8, 16]], [3, [1, 2, 4, 8]], [4, [8, 16]], [6, [8, 16]]]);
+const pngIntegerMax = 0x7fffffff;
+const maxInflatedPngText = 1024 * 1024;
 const totals = { cjk: 0, paths: 0, emails: 0, names: 0, credentials: 0, identities: 0 };
 const seenBlobs = new Set();
 const seenNames = new Set();
@@ -46,22 +51,96 @@ function scan(label, text, placeholderEmailAllowed = false) {
   if (Object.values(hits).some(Boolean)) console.error(`Release scan flagged ${label}.`);
 }
 
-function scanBlob(label, id, contents) {
-  if (seenBlobs.has(id)) return;
-  seenBlobs.add(id);
-  let text;
+function decodeBlobText(contents) {
   if ((contents[0] === 0xff && contents[1] === 0xfe)
     || (contents[0] === 0xfe && contents[1] === 0xff)) {
     const encoding = contents[0] === 0xff ? 'utf-16le' : 'utf-16be';
-    text = new TextDecoder(encoding).decode(contents);
-  } else {
-    try {
-      text = contents.includes(0) ? contents.toString('latin1') : utf8.decode(contents);
-    } catch {
-      text = contents.toString('latin1');
-    }
+    return new TextDecoder(encoding).decode(contents);
   }
-  scan(label, text);
+  try {
+    return contents.includes(0) ? contents.toString('latin1') : utf8.decode(contents);
+  } catch {
+    return contents.toString('latin1');
+  }
+}
+
+function validPngHeader(data) {
+  if (data.length !== 13) return false;
+  const width = data.readUInt32BE(0);
+  const height = data.readUInt32BE(4);
+  return width > 0 && width <= pngIntegerMax && height > 0 && height <= pngIntegerMax
+    && pngDepths.get(data[9])?.includes(data[8]) && data[10] === 0 && data[11] === 0 && data[12] <= 1;
+}
+
+// Only exclude IDAT from a structurally framed PNG. Other bytes still follow the generic scan.
+function pngMetadata(contents) {
+  if (!contents.subarray(0, pngSignature.length).equals(pngSignature)) return null;
+  const chunks = [];
+  let pixelBytes = 0;
+  let pixelsEnded = false;
+  for (let start = pngSignature.length; start + 12 <= contents.length;) {
+    const size = contents.readUInt32BE(start);
+    const end = start + size + 12;
+    if (size > pngIntegerMax || end > contents.length) return null;
+    const type = contents.toString('latin1', start + 4, start + 8);
+    if (!/^[A-Za-z]{2}[A-Z][A-Za-z]$/.test(type)) return null;
+    const data = contents.subarray(start + 8, end - 4);
+    if (start === pngSignature.length) {
+      if (type !== 'IHDR' || !validPngHeader(data)) return null;
+    } else if (type === 'IHDR') return null;
+
+    if (type === 'IEND') return size === 0 && pixelBytes > 0 && end === contents.length ? chunks : null;
+    if (type === 'IDAT') {
+      if (pixelsEnded) return null;
+      pixelBytes += size;
+    } else {
+      if (pixelBytes > 0) pixelsEnded = true;
+      chunks.push([type, data]);
+    }
+    start = end;
+  }
+  return null;
+}
+
+function pngMetadataText(chunks) {
+  let remaining = maxInflatedPngText;
+  function inflateText(data) {
+    const bytes = inflateSync(data, { maxOutputLength: Math.max(1, remaining) });
+    remaining -= bytes.length;
+    if (remaining < 0) throw new Error('PNG metadata exceeds its expansion limit.');
+    return bytes;
+  }
+
+  return chunks.map(([type, data]) => {
+    if (type === 'tEXt') return data.toString('latin1');
+    if (type !== 'zTXt' && type !== 'iTXt') return decodeBlobText(data);
+    const keywordEnd = data.indexOf(0);
+    if (keywordEnd < 1 || keywordEnd > 79) throw new Error('Invalid PNG text keyword.');
+    const keyword = data.toString('latin1', 0, keywordEnd);
+    if (type === 'zTXt') {
+      if (data[keywordEnd + 1] !== 0) throw new Error('Invalid PNG text compression method.');
+      return keyword + '\0' + inflateText(data.subarray(keywordEnd + 2)).toString('latin1');
+    }
+
+    const flag = data[keywordEnd + 1];
+    if ((flag !== 0 && flag !== 1) || (flag === 1 && data[keywordEnd + 2] !== 0)) {
+      throw new Error('Invalid international PNG text compression.');
+    }
+    const languageEnd = data.indexOf(0, keywordEnd + 3);
+    const translationEnd = data.indexOf(0, languageEnd + 1);
+    if (languageEnd < 0 || translationEnd < 0) throw new Error('Invalid international PNG text fields.');
+    const translation = data.toString('utf8', languageEnd + 1, translationEnd);
+    const value = data.subarray(translationEnd + 1);
+    return [keyword, data.toString('latin1', keywordEnd + 3, languageEnd), translation,
+      (flag === 1 ? inflateText(value) : value).toString('utf8')].join('\0');
+  }).join('\0');
+}
+
+function scanBlob(label, id, contents) {
+  if (seenBlobs.has(id)) return;
+  seenBlobs.add(id);
+  const metadata = pngMetadata(contents);
+  scan(label, metadata === null ? decodeBlobText(contents) : pngMetadataText(metadata));
 }
 
 function scanName(name) {

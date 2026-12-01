@@ -55,6 +55,8 @@ bytes, reachable historical blobs and paths, and commit messages. In a shallow
 checkout, contributor mode scans the history available to that checkout.
 A release operator can supply
 specific private names locally through the newline-separated
-`CROSSLOOK_PRIVATE_TERMS` environment variable. Additions such as screenshots
-need a visual pass for visible non-English text, private details, or machine
-paths that byte-level scanning cannot read from pixels.
+`CROSSLOOK_PRIVATE_TERMS` environment variable. The scanner checks PNG text
+metadata, including compressed text up to a 1 MiB expansion limit per image.
+Additions such as screenshots need a visual pass for visible non-English text,
+private details, or machine paths. Compressed PNG pixel data is excluded from
+text-pattern checks.

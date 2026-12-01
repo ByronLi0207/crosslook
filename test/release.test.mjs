@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { deflateSync } from 'node:zlib';
 import test from 'node:test';
 
 const scratch = fileURLToPath(new URL('../coverage/', import.meta.url));
@@ -11,6 +12,35 @@ function runScan(cwd, ...args) {
   return spawnSync(process.execPath, ['scripts/check-release.mjs', ...args], {
     cwd, encoding: 'utf8', env: { ...process.env, CROSSLOOK_PRIVATE_TERMS: '' },
   });
+}
+
+function pngChunk(type, data) {
+  const chunk = Buffer.alloc(data.length + 12);
+  chunk.writeUInt32BE(data.length);
+  chunk.write(type, 4, 4, 'ascii');
+  data.copy(chunk, 8);
+  let crc = 0xffffffff;
+  for (const byte of chunk.subarray(4, -4)) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+  }
+  chunk.writeUInt32BE((crc ^ 0xffffffff) >>> 0, chunk.length - 4);
+  return chunk;
+}
+
+function pngImage(pixels, metadata = []) {
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(pixels.length, 0);
+  header.writeUInt32BE(1, 4);
+  header[8] = 8;
+  const scanline = Buffer.concat([Buffer.of(0), pixels]);
+  return Buffer.concat([
+    Buffer.from('89504e470d0a1a0a', 'hex'),
+    pngChunk('IHDR', header),
+    pngChunk('IDAT', deflateSync(scanline, { level: 0 })),
+    ...metadata,
+    pngChunk('IEND', Buffer.alloc(0)),
+  ]);
 }
 
 function fixture(t) {
@@ -104,4 +134,33 @@ test('scans index bytes even when a later worktree edit removes them', t => {
   const result = scan('--contributor');
   assert.equal(result.status, 1);
   assert.match(result.stdout, /Unexpected email matches: 1\b/);
+});
+
+test('PNG pixel compression does not mask checks of plain and compressed metadata', t => {
+  const { write, commit, scan } = fixture(t);
+  const privatePath = ['', 'home', 'fixture', 'image'].join('/');
+  const pixels = Buffer.from(privatePath);
+  const cleanImage = pngImage(pixels);
+  assert.ok(cleanImage.includes(privatePath), 'The stored pixel stream must contain the byte pattern.');
+  write('screenshot.png', cleanImage);
+  commit('Add synthetic PNG pixels');
+
+  const clean = scan();
+  assert.equal(clean.status, 0, clean.stderr + clean.stdout);
+  assert.match(clean.stdout, /Local path matches: 0\b/);
+
+  const translatedText = Buffer.from(privatePath + String.fromCodePoint(0x4e00));
+  const metadata = [
+    pngChunk('tEXt', Buffer.concat([Buffer.from('Origin\0'), pixels])),
+    pngChunk('zTXt', Buffer.concat([Buffer.from('Source\0\0'), deflateSync(pixels)])),
+    pngChunk('iTXt', Buffer.concat([Buffer.from('Note\0\x01\0en\0\0'), deflateSync(translatedText)])),
+  ];
+  write('screenshot.png', pngImage(pixels, metadata));
+  commit('Add synthetic PNG metadata');
+
+  const flagged = scan();
+  assert.equal(flagged.status, 1, flagged.stderr + flagged.stdout);
+  assert.match(flagged.stdout, /Local path matches: 3\b/);
+  assert.match(flagged.stdout, /CJK characters: 1\b/);
+  assert.ok(!(flagged.stdout + flagged.stderr).includes(privatePath));
 });

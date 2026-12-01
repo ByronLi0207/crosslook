@@ -5,7 +5,7 @@
 - Validated integer and alternative-rate inputs before binary64 conversion. The terminal table now distinguishes small positive risks and powers from zero.
 - Distinguished zero-look, incomplete, and completed replays. Enabled reselection of an edited file and reused the applied audit during imports.
 - Added inclusive cutoffs to the selected-look table, improved input border contrast, and documented the audit CSV schema and a bundled crossing example.
-- Made strict release scanning require full Git history and exercised CSV size and row limits in the three-browser smoke suite.
+- Made strict release scanning require full Git history and check PNG text metadata separately from compressed pixel data. Exercised CSV size and row limits in the three-browser smoke suite.
 
 - Preserved decimal alpha through cutoff comparisons and CSV export. The CLI now reports the replay status of all four policies for every design. Tests cover the six-discordance replay at a 20% target and both sides of the exact cutoffs at horizons five and six.
 - Added a bundled paired CSV and documented the outcomes for complete and incomplete replays. The preview now explains how to recover from an occupied port.
