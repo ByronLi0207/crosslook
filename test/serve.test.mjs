@@ -34,7 +34,7 @@ test('an occupied preview port gives a short recovery instruction', async t => {
   assert.doesNotMatch(stderr, /\n\s+at\s/);
 });
 
-test('an automatic preview port serves the bundled CSV at the Pages path', { timeout: 5000 }, async t => {
+test('an automatic preview port serves both bundled CSVs at the Pages path', { timeout: 5000 }, async t => {
   const child = startPreview(0);
   const closed = once(child, 'close');
   t.after(async () => {
@@ -45,8 +45,10 @@ test('an automatic preview port serves the bundled CSV at the Pages path', { tim
   const [chunk] = await once(child.stdout, 'data');
   const address = /http:\/\/127\.0\.0\.1:\d+\//.exec(String(chunk))?.[0];
   assert.ok(address);
-  const example = await fetch(new URL('crosslook/example-pairs.csv', address));
-  assert.equal(example.status, 200);
-  assert.match(example.headers.get('content-type'), /^text\/csv/);
-  assert.equal(await example.text(), readFileSync(new URL('../docs/example-pairs.csv', import.meta.url), 'utf8'));
+  for (const file of ['example-pairs.csv', 'replay-pairs.csv']) {
+    const example = await fetch(new URL(`crosslook/${file}`, address));
+    assert.equal(example.status, 200);
+    assert.match(example.headers.get('content-type'), /^text\/csv/);
+    assert.equal(await example.text(), readFileSync(new URL(`../docs/${file}`, import.meta.url), 'utf8'));
+  }
 });

@@ -75,6 +75,7 @@
               <th scope="col">Rule</th>
               <th scope="col">Null risk</th>
               <th scope="col">Alternative power</th>
+              <th scope="col">Rejection cutoffs (A wins)</th>
             </tr>
           </thead>
           <tbody id="chart-legend-rows"></tbody>
@@ -85,9 +86,9 @@
         <h2 id="design-title">Experiment design</h2>
         <form id="design-form">
           <label for="horizon">Horizon <small>discordant pairs</small></label>
-          <input id="horizon" name="horizon" type="number" required min="1" max="1000" step="1" inputmode="numeric" value="100">
+          <input id="horizon" name="horizon" type="text" required inputmode="numeric" value="100">
           <label for="stride">Look every <small>discordant pairs</small></label>
-          <input id="stride" name="stride" type="number" required min="1" max="1000" step="1" inputmode="numeric" value="1">
+          <input id="stride" name="stride" type="text" required inputmode="numeric" value="1">
           <label for="alpha">Target false-positive rate<span class="sr-only"> (percent)</span></label>
           <div class="input-unit">
             <input id="alpha" name="alpha" type="text" required inputmode="decimal" value="5">
@@ -95,7 +96,7 @@
           </div>
           <label for="alternative">Alternative A win rate<span class="sr-only"> (percent)</span> <small>among discordances</small></label>
           <div class="input-unit">
-            <input id="alternative" name="alternative" type="number" required min="0" max="100" step="any" inputmode="decimal" value="60">
+            <input id="alternative" name="alternative" type="text" required inputmode="decimal" value="60">
             <span aria-hidden="true">%</span>
           </div>
           <button class="button primary" type="submit">Update audit <span aria-hidden="true">&rarr;</span></button>
@@ -121,7 +122,7 @@
           <div>
             <strong>Open a paired CSV</strong>
             <p id="csv-help">Use columns <code>a,b</code> with 0 or 1 outcomes, one pair per row in observation order.</p>
-            <p class="sample-help"><a href="./example-pairs.csv" download>Download example CSV</a>. On each shared case, 1 means a correct prediction and 0 means an incorrect one.</p>
+            <p class="sample-help"><a href="./example-pairs.csv" download>Download example CSV</a> or <a href="./replay-pairs.csv" download>Download crossing example</a>. On each shared case, 1 means a correct prediction and 0 means an incorrect one.</p>
           </div>
           <button id="select-csv" class="button secondary" type="button" aria-describedby="csv-help">Choose CSV file</button>
           <input id="csv-input" type="file" accept=".csv,text/csv" hidden>

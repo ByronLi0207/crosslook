@@ -37,8 +37,6 @@ All four rules share a nominal 5% input. Repeated peeking applies it at every lo
 
 The default synthetic sequence starts with six A wins before balancing out to equal discordant wins at the horizon. Repeated peeking first rejects on discordance 6, corresponding to pair 8. The other rules never reject on this replay.
 
-![The built-in replay shows repeated peeking rejecting at discordance 6, pair 8. The other rules have no observed rejection.](assets/replay.png)
-
 ## Work with your own pairs
 
 Import a UTF-8 CSV with exactly two columns, `a,b`, in observation order. For paired classifier evaluation, enter 1 when that system predicts the case correctly and 0 when it does not. Each row contains the two predictions scored on the same labeled case. [Bundled synthetic CSV](docs/example-pairs.csv).
@@ -52,8 +50,6 @@ a,b
 ```
 
 A discordance is a pair where A and B differ. Concordances remain in the original pair count. A look happens after a scheduled number of **discordant** pairs, and the horizon is always a scheduled look. Replay shows the first crossing by policy, the original one-based pair index, and the ordinary p-value and e-value at observed looks. It uses the planned horizon even when the file ends early. The table shows rounded statistics beside exact, inclusive first-crossing cutoffs. Design choices made after seeing outcomes make the replay exploratory.
-
-The browser reads CSV files in memory. **Download audit CSV** exports the design settings, inclusive A-win cutoffs, first-crossing probability, and cumulative probability under the null and alternative. Imported rows and filenames are absent from the export. Generate the same default audit in a terminal with `npm run --silent demo -- --csv > audit.csv`.
 
 Replay the bundled four-row file from the repository root. Alpha and the alternative A-win probability are fractions.
 
@@ -69,9 +65,32 @@ Use the same file with a longer plan to see an incomplete replay.
 npm run demo -- --horizon 6 --stride 5 --pairs docs/example-pairs.csv
 ```
 
-The scheduled looks are at discordances 5 and 6. With two discordances in the file, the summary reports zero scheduled looks reached and the final-only rule reports `Final look not reached`.
+The scheduled looks are at discordances 5 and 6. With two discordances in the file, the summary reports zero scheduled looks reached, the final-only rule reports `Final look not reached`, and the sequential rules report `No scheduled looks observed`.
 
-Save the CSV snippet as `pairs.csv` and pass `--pairs pairs.csv` to run a local copy. Choose the plan before viewing the data. Run `npm run demo -- --help` for options. Add `--csv` and use `npm run --silent` to write only design rows.
+The crossing example shows why the discordance index and the original row index can differ. Use a horizon of 10 discordances, a stride of 2, and the default 5% target in the browser or CLI. [Crossing example CSV](docs/replay-pairs.csv).
+
+```sh
+npm run demo -- --horizon 10 --stride 2 --pairs docs/replay-pairs.csv
+```
+
+The file contains 14 pairs, including two concordances. Repeated peeking first rejects at discordance 6, which comes from original pair 7. Monitoring ends at discordance 10 with six A wins and four B wins. The last two discordances raise the full-file A total to eight.
+
+![The bundled crossing example shows the first repeated-peeking rejection at discordance 6, pair 7, with six A wins within the plan and eight in the full file.](assets/replay.png)
+
+Save the first CSV snippet as `pairs.csv` and pass `--pairs pairs.csv` to run a local copy. Choose the plan before viewing the data. Run `npm run demo -- --help` for options.
+
+## Audit CSV
+
+**Download audit CSV** exports design results. The browser holds imported pair outcomes in memory. The CSV contains one row per policy and scheduled look. Generate the same default audit in a terminal with `npm run --silent demo -- --csv > audit.csv`.
+
+| Columns | Meaning |
+|---|---|
+| `horizon`, `stride`, `discordances` | Counts of discordant pairs. `discordances` is the cumulative count at the scheduled look. |
+| `alpha`, `alternative` | Fractions. For example, 5% is `0.05`. Alpha is written as a canonical plain decimal. Import its column as text in a spreadsheet to retain precision. |
+| `policy` | `fixed` is final look only, `naive` is repeated peeking, `spending` is linear alpha spending, and `anytime` is the e-process. |
+| `lower_a_wins`, `upper_a_wins` | Inclusive A-win counts. A surviving path crosses at or below the lower cutoff or at or above the upper cutoff. Both cells are blank when that policy has no rejection boundary at the look. |
+| `null_first`, `alt_first` | Fractions for a first rejection at this look, under the null and alternative respectively. |
+| `null_cumulative`, `alt_cumulative` | Fractions for at least one rejection through this look, under the null and alternative respectively. |
 
 ## Rules and assumptions
 

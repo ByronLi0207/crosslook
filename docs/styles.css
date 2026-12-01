@@ -218,19 +218,18 @@ h1 {
 #design-form { display: flex; flex-direction: column; align-items: stretch; }
 #design-form label { margin-block: .9rem .3rem; font-size: .78rem; font-weight: 750; }
 #design-form label small { color: var(--muted); font-size: .72rem; font-weight: 500; margin-left: .16rem; }
-#design-form input[type="number"], #design-form input[type="text"] {
+#design-form input[type="text"] {
   width: 100%;
   min-height: 38px;
   padding: .4rem .58rem;
-  border: 1px solid #bec8ba;
+  border: 1px solid #748374;
   border-radius: 6px;
   background: var(--surface);
   color: var(--ink);
   font-variant-numeric: tabular-nums;
 }
 .input-unit { position: relative; }
-#design-form .input-unit input { appearance: textfield; padding-right: 2rem; }
-#design-form .input-unit input::-webkit-inner-spin-button { appearance: none; }
+#design-form .input-unit input { padding-right: 2rem; }
 .input-unit span {
   position: absolute;
   right: .65rem;
@@ -382,6 +381,8 @@ footer { margin-top: clamp(1.8rem, 4vw, 3.5rem); color: var(--muted); border-top
   h1 { font-size: clamp(2.5rem, 11vw, 3rem); }
   .chart-heading { flex-wrap: wrap; }
   #risk-chart { margin-top: .35rem; }
+  .chart-legend th, .chart-legend td { padding-inline: .24rem; }
+  .chart-legend .legend-line { width: .85rem; margin-right: .22rem; }
   #design-form label small { display: block; margin-left: 0; }
 }
 

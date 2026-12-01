@@ -1,4 +1,7 @@
-import { audit, auditCsv, DEFAULT_CONFIG, demoPairs, MAX_PAIRS, replay, scaleDecimal } from './engine.mjs';
+import {
+  audit, auditCsv, DEFAULT_CONFIG, demoPairs, formatProbability, MAX_PAIRS, noCrossingStatus,
+  parseAlternativeRate, parseWholeNumber, replay, scaleDecimal,
+} from './engine.mjs';
 
 const policyLabels = {
   naive: 'Repeated peeking',
@@ -22,7 +25,6 @@ const policyDashes = {
 };
 const policyKeys = Object.keys(policyLabels);
 const number = new Intl.NumberFormat('en-US');
-const percent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 2, minimumFractionDigits: 2 });
 const axisPercent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 2 });
 const statistic = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 6 });
 const PAGE_SIZE = 12;
@@ -63,12 +65,6 @@ function showError(id, error) {
   node.textContent = error?.message ?? '';
 }
 
-function probability(value) {
-  if (value > 0 && value < 0.0001) return '<0.01%';
-  if (value < 1 && value > 0.9999) return '>99.99%';
-  return percent.format(value);
-}
-
 function formatStatistic(value) {
   return value !== 0 && (value < 0.0001 || value >= 10000)
     ? value.toExponential(5)
@@ -88,8 +84,10 @@ function createLegend() {
     risk.dataset.lookRisk = key;
     const power = element('td');
     power.dataset.lookPower = key;
-    legendCells[key] = { risk, power };
-    row.append(heading, risk, power);
+    const cutoff = element('td');
+    cutoff.dataset.lookCutoff = key;
+    legendCells[key] = { risk, power, cutoff };
+    row.append(heading, risk, power, cutoff);
     legendRows.append(row);
   }
 }
@@ -120,10 +118,11 @@ function updateInspection(index) {
   byId('selected-look-caption').textContent = `Cumulative probabilities at selected look (${number.format(look)} discordant pairs)`;
   const readout = [];
   for (const key of policyKeys) {
-    const { nullCumulative, altCumulative } = currentAudit.policies[key].rows[index];
-    const { risk, power } = legendCells[key];
-    risk.textContent = probability(nullCumulative);
-    power.textContent = probability(altCumulative);
+    const { nullCumulative, altCumulative, lower, upper } = currentAudit.policies[key].rows[index];
+    const { risk, power, cutoff } = legendCells[key];
+    risk.textContent = formatProbability(nullCumulative);
+    power.textContent = formatProbability(altCumulative);
+    cutoff.textContent = lower === null ? 'No rejection boundary' : formatCutoffs(lower, upper);
     readout.push(`${policyLabels[key]} ${scenario === 'null' ? risk.textContent : power.textContent}`);
   }
   byId('chart-summary').textContent = `Through ${number.format(look)} discordant pairs under the ${scenario === 'null' ? 'null' : 'alternative'}, ${readout.join(', ')}.`;
@@ -256,7 +255,7 @@ function showAudit(result) {
   currentAudit = result;
   describeScenario();
   for (const key of policyKeys) {
-    document.querySelector(`[data-metric="${key}"]`).textContent = probability(result.policies[key].nullRisk);
+    document.querySelector(`[data-metric="${key}"]`).textContent = formatProbability(result.policies[key].nullRisk);
   }
   slider.max = String(result.looks.length - 1);
   slider.disabled = result.looks.length === 1;
@@ -284,10 +283,13 @@ function describeDesign() {
   if (summary.textContent !== message) summary.textContent = message;
 }
 
-function crossingDescription(crossing, reachedHorizon, finalOnly) {
+function crossingDescription(crossing, policy, observedLooks, reachedHorizon) {
   if (crossing) return `Discordance ${number.format(crossing.n)} (pair ${number.format(crossing.pairIndex)})`;
-  if (finalOnly && !reachedHorizon) return 'Final look not reached';
-  return 'No rejection at observed looks';
+  return noCrossingStatus(policy, observedLooks, reachedHorizon);
+}
+
+function formatCutoffs(lower, upper) {
+  return `≤ ${number.format(lower)} or ≥ ${number.format(upper)}`;
 }
 
 function showReplay(observed) {
@@ -319,7 +321,7 @@ function showReplay(observed) {
     card.dataset.policy = key;
     card.append(
       element('h3', policyLabels[key]),
-      element('p', crossingDescription(firstCrossings[key], monitored === horizon, key === 'fixed')),
+      element('p', crossingDescription(firstCrossings[key], key, rows.length, monitored === horizon)),
     );
     return card;
   }));
@@ -335,7 +337,7 @@ function showReplayPage() {
     const crossingIndex = first + displayIndex;
     const crossed = policyKeys.filter(key => firstCrossings[key]?.n === n).map(key => {
       const { lower, upper } = currentAudit.policies[key].rows[crossingIndex];
-      return `${policyLabels[key]} (A wins ≤ ${lower} or ≥ ${upper})`;
+      return `${policyLabels[key]} (A wins ${formatCutoffs(lower, upper)})`;
     });
     const cells = [
       number.format(n), number.format(pairIndex), number.format(aWins),
@@ -377,10 +379,10 @@ function designFromInputs() {
     throw new RangeError('The false-positive target must be from 1 to 20 percent.');
   }
   return {
-    horizon: byId('horizon').valueAsNumber,
-    stride: byId('stride').valueAsNumber,
+    horizon: parseWholeNumber(byId('horizon').value.trim(), 'Horizon'),
+    stride: parseWholeNumber(byId('stride').value.trim(), 'Look stride'),
     alpha,
-    alternative: Number(scaleDecimal(byId('alternative').value, -2)),
+    alternative: parseAlternativeRate(byId('alternative').value.trim(), -2),
   };
 }
 
@@ -394,7 +396,7 @@ function runDesign(event) {
   }
 }
 
-function requestAnalysis(config, csv) {
+function requestAnalysis(scope, config, csv) {
   if (!worker) {
     worker = new Worker(new URL('./audit-worker.mjs', import.meta.url), { type: 'module' });
   }
@@ -411,7 +413,8 @@ function requestAnalysis(config, csv) {
       worker = undefined;
       reject(new Error('Could not start the audit worker. Reload the page and try again.'));
     };
-    worker.postMessage({ id, config, csv });
+    const request = scope === 'design' ? { config } : { appliedAudit: currentAudit };
+    worker.postMessage({ id, csv, ...request });
   });
 }
 
@@ -432,13 +435,12 @@ async function updateAnalysis(scope, config, input, nextSource) {
       throw new RangeError('The CSV exceeds 4 MiB. Save only the a,b outcome columns or use a shorter sequence.');
     }
     const csv = input instanceof File ? await input.text() : input;
-    const { audit: result, observed } = await requestAnalysis(config, csv);
+    const { audit: result, observed } = await requestAnalysis(scope, config, csv);
     activeCsv = csv;
     source = nextSource;
     if (scope === 'design') showAudit(result);
     showReplay(observed);
   } catch (error) {
-    if (scope === 'replay') fileInput.value = '';
     showError(errorId, error);
   } finally {
     setAnalysisPending(scope, false);
@@ -447,12 +449,12 @@ async function updateAnalysis(scope, config, input, nextSource) {
 
 function readFile() {
   const file = fileInput.files[0];
-  if (file) updateAnalysis('replay', currentAudit.config, file, file.name);
+  fileInput.value = '';
+  if (file) updateAnalysis('replay', null, file, file.name);
 }
 
 function loadDemo() {
-  fileInput.value = '';
-  updateAnalysis('replay', currentAudit.config, null, 'Synthetic example');
+  updateAnalysis('replay', null, null, 'Synthetic example');
 }
 
 function downloadAudit() {

@@ -14,6 +14,7 @@ const assets = new Map([
   ['engine.mjs', 'text/javascript; charset=utf-8'],
   ['method.html', 'text/html; charset=utf-8'],
   ['example-pairs.csv', 'text/csv; charset=utf-8'],
+  ['replay-pairs.csv', 'text/csv; charset=utf-8'],
 ]);
 
 function reply(response, status, body, contentType = 'text/plain; charset=utf-8') {

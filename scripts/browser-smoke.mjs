@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, firefox, webkit } from 'playwright';
 
@@ -68,9 +71,11 @@ async function runSmoke(page, origin) {
   const comparison = page.getByRole('table', { name: /^Cumulative probabilities at selected look/ });
   assert.equal(await comparison.locator('[data-look-risk="naive"]').innerText(), '22.73%');
   assert.equal(await comparison.locator('[data-look-power="naive"]').innerText(), '66.96%');
+  assert.equal(await comparison.locator('[data-look-cutoff="fixed"]').innerText(), '\u2264 39 or \u2265 61');
   const slider = page.getByRole('slider', { name: 'Inspect look' });
   await slider.press('ArrowLeft');
   assert.equal(await slider.getAttribute('aria-valuetext'), '99 discordant pairs');
+  assert.equal(await comparison.locator('[data-look-cutoff="fixed"]').innerText(), 'No rejection boundary');
   await page.locator('label[for="view-null"]').click();
   const nullOption = page.getByRole('radio', { name: 'Null' });
   assert.ok(await nullOption.isChecked());
@@ -82,7 +87,20 @@ async function runSmoke(page, origin) {
   await nullOption.press('Space');
   assert.ok(await nullOption.isChecked());
 
+  await checkDesignInputBounds(page);
+  await checkCrossingExample(page);
+
   const file = page.locator('#csv-input');
+  await page.evaluate(() => {
+    const postMessage = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (message, ...options) {
+      if (typeof message.csv === 'string' && globalThis.initialReplayReusedAudit === undefined) {
+        globalThis.initialReplayReusedAudit = message.appliedAudit?.config.horizon === 100
+          && message.config === undefined;
+      }
+      return postMessage.call(this, message, ...options);
+    };
+  });
   const workerStarted = page.waitForEvent('worker');
   const [chooser] = await Promise.all([
     page.waitForEvent('filechooser'),
@@ -95,9 +113,11 @@ async function runSmoke(page, origin) {
   await page.getByText('Loaded: early.csv', { exact: true }).waitFor();
   const worker = await workerStarted;
   assert.equal(worker.url(), new URL('crosslook/audit-worker.mjs', origin).href);
+  assert.equal(await page.evaluate(() => globalThis.initialReplayReusedAudit), true);
   assert.match(await page.locator('#replay-schedule').innerText(), /6 of 100/);
   assert.match(await page.locator('#replay-summary').innerText(), /6 of 100/);
   assert.match(await page.locator('#crossing-cards [data-policy="fixed"]').innerText(), /Final look not reached/);
+  assert.match(await page.locator('#crossing-cards [data-policy="spending"]').innerText(), /No rejection yet/);
   await file.setInputFiles({
     name: 'invalid.csv', mimeType: 'text/csv',
     buffer: Buffer.from('a,b\n1,0\nno,0\n'),
@@ -113,9 +133,12 @@ async function runSmoke(page, origin) {
   await page.getByText('Loaded: Synthetic example', { exact: true }).waitFor();
   assert.equal(await page.locator('#replay-error').isVisible(), false);
 
+  await checkSameFileReplay(page, file);
+  await page.getByRole('button', { name: 'Load synthetic example' }).click();
+  await page.getByText('Loaded: Synthetic example', { exact: true }).waitFor();
   await checkExactAlpha(page);
   await checkDecisionPrecision(page, file);
-  if (browserName === 'chromium') await checkMaximumReplay(page, file);
+  await checkReplayLimits(page, file);
 
   await page.setViewportSize({ width: 360, height: 780 });
   await checkTargetAnnotation(page);
@@ -125,6 +148,66 @@ async function runSmoke(page, origin) {
   assert.match(page.url(), /\/crosslook\/method\.html$/);
   await page.getByRole('heading', { name: 'Four rejection rules' }).waitFor();
   assert.deepEqual(issues, []);
+}
+
+async function checkDesignInputBounds(page) {
+  const applied = await page.locator('#export-design').innerText();
+  const examples = [
+    ['horizon', '100.000000000000000001', /horizon/i],
+    ['stride', '1.0000000000000000001', /look stride/i],
+    ['alternative', '100.000000000000000001', /alternative/i],
+    ['alternative', '-1e-998', /alternative/i],
+  ];
+  for (const [id, input, error] of examples) {
+    const field = page.locator('#' + id);
+    const original = await field.inputValue();
+    await field.fill(input);
+    await page.getByRole('button', { name: 'Update audit' }).click();
+    await page.locator('#design-error').filter({ hasText: error }).waitFor();
+    assert.equal(await page.locator('#export-design').innerText(), applied);
+    await field.fill(original);
+  }
+}
+
+async function checkCrossingExample(page) {
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('link', { name: 'Download crossing example' }).click(),
+  ]);
+  assert.equal(download.suggestedFilename(), 'replay-pairs.csv');
+  const chunks = [];
+  for await (const chunk of await download.createReadStream()) chunks.push(chunk);
+  const [header, ...pairs] = Buffer.concat(chunks).toString('utf8').trimEnd().split('\n');
+  assert.equal(header, 'a,b');
+  assert.equal(pairs.length, 14);
+}
+
+async function checkSameFileReplay(page, file) {
+  await page.locator('#horizon').fill('6');
+  await page.locator('#stride').fill('5');
+  await page.getByRole('button', { name: 'Update audit' }).click();
+  await page.locator('#export-design').filter({ hasText: '6 discordant pairs' }).waitFor();
+  const directory = await mkdtemp(join(tmpdir(), 'crosslook-smoke-'));
+  const csvPath = join(directory, 'edited.csv');
+  const total = page.locator('#pair-counts div').filter({ hasText: 'Total pairs' }).locator('dd');
+  try {
+    for (const [data, size] of [
+      ['a,b\n1,1\n1,0\n', '2'],
+      ['a,b\n0,1\n0,1\n1,1\n0,0\n', '4'],
+    ]) {
+      await writeFile(csvPath, data);
+      const [chooser] = await Promise.all([
+        page.waitForEvent('filechooser'),
+        page.getByRole('button', { name: 'Choose CSV file' }).click(),
+      ]);
+      await chooser.setFiles(csvPath);
+      await total.filter({ hasText: new RegExp(`^${size}$`) }).waitFor();
+      assert.equal(await file.inputValue(), '', 'The chooser must accept the same edited file again.');
+    }
+    assert.match(await page.locator('#crossing-cards [data-policy="naive"]').innerText(), /No scheduled looks observed/);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 }
 
 async function checkExactAlpha(page) {
@@ -232,7 +315,7 @@ async function checkTargetAnnotation(page) {
     `Target annotation is clipped inside the canvas: ${bounds}`);
 }
 
-async function checkMaximumReplay(page, file) {
+async function checkReplayLimits(page, file) {
   for (const [id, value] of [['horizon', '1000'], ['stride', '1'], ['alpha', '5']]) {
     await page.locator('#' + id).fill(value);
   }
@@ -246,6 +329,23 @@ async function checkMaximumReplay(page, file) {
   assert.match(await page.locator('#pair-counts').innerText(), /100,000/);
   assert.match(await page.locator('#replay-schedule').innerText(), /1,000 of 1,000 scheduled looks/);
   assert.match(await page.locator('#replay-schedule').innerText(), /500 A wins and 500 B wins/);
+  await file.setInputFiles({
+    name: 'one-row-too-many.csv', mimeType: 'text/csv',
+    buffer: Buffer.from('a,b\n' + '1,0\n'.repeat(100001)),
+  });
+  await page.locator('#replay-error').filter({ hasText: 'Use at most 100000 pairs.' }).waitFor();
+  assert.match(await page.locator('#source-label').innerText(), /maximum\.csv/);
+
+  const maxBytes = Buffer.alloc(4 * 1024 * 1024, ' ');
+  maxBytes.write('a,b\n1,0\n');
+  await file.setInputFiles({ name: 'four-mib.csv', mimeType: 'text/csv', buffer: maxBytes });
+  await page.getByText('Loaded: four-mib.csv', { exact: true }).waitFor();
+  await file.setInputFiles({
+    name: 'one-byte-too-many.csv', mimeType: 'text/csv',
+    buffer: Buffer.concat([maxBytes, Buffer.from(' ')]),
+  });
+  await page.locator('#replay-error').filter({ hasText: /The CSV exceeds 4 MiB/ }).waitFor();
+  assert.match(await page.locator('#source-label').innerText(), /four-mib\.csv/);
 }
 
 let browser;
@@ -257,7 +357,7 @@ try {
   page.setDefaultTimeout(5000);
   await runSmoke(page, origin);
   console.log(`Browser smoke passed (${browserName}): Pages subpath, chart, keyboard, worker replay and recovery, export parity, exact alpha, accessible readouts, and mobile layout.`);
-  if (browserName === 'chromium') console.log('Maximum replay passed: 100,000 pairs and 1,000 scheduled looks.');
+  console.log('CSV limits passed: 4 MiB and 100,000 pairs accepted, one extra byte or pair rejected.');
 } finally {
   try {
     await browser?.close();
