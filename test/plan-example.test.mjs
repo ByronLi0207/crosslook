@@ -5,6 +5,11 @@ import { fileURLToPath } from 'node:url';
 import { audit } from '../docs/engine.mjs';
 import * as planning from '../scripts/plan-example.mjs';
 
+function planCommand(...args) {
+  const script = fileURLToPath(new URL('../scripts/plan-example.mjs', import.meta.url));
+  return spawnSync(process.execPath, [script, ...args], { encoding: 'utf8' });
+}
+
 function close(actual, expected, label, tolerance = 1e-14) {
   assert.ok(Math.abs(actual - expected) <= tolerance, `${label}: ${actual} != ${expected}`);
 }
@@ -57,9 +62,50 @@ test('the 250-case plan reproduces independent power and ceiling calculations', 
   }
 });
 
+test('large case caps retain binomial mass near the discordance horizon', () => {
+  // R pbinom(horizon - 1, caseCap, 0.4, lower.tail = FALSE).
+  const checks = [
+    [2000, 800, 0.50849672947714908],
+    [2500, 1000, 0.50759986140644098],
+  ];
+  for (const [caseCap, horizon, expectedReach] of checks) {
+    const design = audit({ horizon, stride: horizon });
+    const { reachHorizon, results } = planning.summarizeCaseCap(design, 0.4, caseCap);
+    const final = results.find(row => row.policy === 'fixed');
+    close(reachHorizon, expectedReach, `chance of reaching ${horizon} discordances`);
+    close(final.powerByCaseCap, expectedReach * final.power, 'capped final-look power');
+  }
+});
+
+test('zero and one discordance probabilities give deterministic reach and capped power', () => {
+  const design = audit({ horizon: 10 });
+  const none = planning.summarizeCaseCap(design, 0, 20);
+  assert.equal(none.reachHorizon, 0);
+  assert.ok(none.results.every(row => row.powerByCaseCap === 0));
+
+  const insufficient = planning.summarizeCaseCap(design, 1, 9);
+  assert.equal(insufficient.reachHorizon, 0);
+  assert.equal(insufficient.results.find(row => row.policy === 'fixed').powerByCaseCap, 0);
+  assert.equal(insufficient.results.find(row => row.policy === 'naive').powerByCaseCap,
+    design.policies.naive.rows[8].altCumulative);
+
+  const enough = planning.summarizeCaseCap(design, 1, 10);
+  assert.equal(enough.reachHorizon, 1);
+  assert.ok(enough.results.every(row => row.powerByCaseCap === row.power));
+});
+
+test('the planning ceiling distinguishes equal and slightly lower decimal targets', () => {
+  for (const [alpha, fitsCeiling] of [['0.054687499999999999', false], ['0.0546875', true]]) {
+    const design = audit({ horizon: 9, alpha });
+    const { results } = planning.summarizeCaseCap(design, 0.4, 20);
+    const repeated = results.find(row => row.policy === 'naive');
+    assert.equal(repeated.nullRisk, 0.0546875);
+    assert.equal(repeated.fitsCeiling, fitsCeiling, `alpha ${alpha}`);
+  }
+});
+
 test('the planning command labels uncapped expectations and displays all four comparisons', () => {
-  const script = fileURLToPath(new URL('../scripts/plan-example.mjs', import.meta.url));
-  const result = spawnSync(process.execPath, [script], { encoding: 'utf8' });
+  const result = planCommand();
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /discordance indicators are independent of the sequence of discordant signs/i);
   assert.match(result.stdout, /Chance of reaching the horizon by the case cap: 52\.40%\./);
@@ -73,4 +119,28 @@ test('the planning command labels uncapped expectations and displays all four co
     ['Alpha spending', '4.92%', 'Yes', '42.88%', '83.01', '41.18%'],
     ['Anytime-valid', '2.76%', 'Yes', '23.57%', '88.67', '22.69%'],
   ]);
+});
+
+test('the planning command accepts alternate inputs and preserves the exact ceiling', () => {
+  const result = planCommand('--pilot-discordance', '0.5', '--paired-lift', '0.2',
+    '--case-cap', '20', '--horizon', '10', '--stride', '4', '--alpha', '0.04');
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Pilot discordance 50\.00%, paired lift 20\.00%, q=0\.70\./);
+  assert.match(result.stdout, /Horizon 10, look stride 4, case cap 20, null-risk ceiling 4\.00%\./);
+  assert.match(result.stdout, /Chance of reaching the horizon by the case cap: 58\.81%\./);
+
+  const lowerCeiling = planCommand('--horizon', '9', '--alpha', '0.054687499999999999');
+  assert.equal(lowerCeiling.status, 0, lowerCeiling.stderr);
+  assert.match(lowerCeiling.stdout, /null-risk ceiling 5\.4687499999999999%\./);
+  assert.match(lowerCeiling.stdout, /'Repeated peeking'\s*│\s*'5\.47%'\s*│\s*'No'/);
+});
+
+test('the planning command validates the case cap and the implied discordant A-win rate', () => {
+  const fractionalCap = planCommand('--case-cap', '2.5');
+  assert.equal(fractionalCap.status, 1);
+  assert.match(fractionalCap.stderr, /Case cap must be a whole number/);
+
+  const excessiveLift = planCommand('--pilot-discordance', '0.4', '--paired-lift', '0.400000000000000001');
+  assert.equal(excessiveLift.status, 1);
+  assert.match(excessiveLift.stderr, /Paired lift must be between/);
 });
