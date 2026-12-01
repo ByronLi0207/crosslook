@@ -11,6 +11,11 @@ const POLICY_NAMES = ['fixed', 'naive', 'spending', 'anytime'];
 const MAX_DECIMAL_LENGTH = 2048;
 const MAX_SIGNIFICANT_DIGITS = 128;
 const MAX_DECIMAL_EXPONENT = 1000;
+const probabilityPercent = new Intl.NumberFormat('en-US', {
+  style: 'percent',
+  maximumFractionDigits: 2,
+  minimumFractionDigits: 2,
+});
 
 // Shift the decimal point without a binary64 conversion of string inputs.
 export function scaleDecimal(value, places = 0) {
@@ -43,6 +48,39 @@ export function scaleDecimal(value, places = 0) {
   if (point <= 0) return `${prefix}0.${'0'.repeat(-point)}${significant}`;
   if (point >= significant.length) return prefix + significant.padEnd(point, '0');
   return `${prefix}${significant.slice(0, point)}.${significant.slice(point)}`;
+}
+
+function inputDecimal(value, label, places) {
+  try {
+    return scaleDecimal(value, places);
+  } catch (error) {
+    throw new RangeError(`${label} is invalid. ${error.message}`);
+  }
+}
+
+export function parseWholeNumber(value, label) {
+  const exact = inputDecimal(value, label);
+  if (!/^[1-9]\d*$/.test(exact) || BigInt(exact) > BigInt(MAX_HORIZON)) {
+    throw new RangeError(`${label} must be a whole number from 1 to ${MAX_HORIZON}.`);
+  }
+  return Number(exact);
+}
+
+export function parseAlternativeRate(value, places = 0) {
+  const isPercent = places === -2;
+  const label = isPercent ? 'Alternative A win rate' : 'Alternative A win probability';
+  const exact = inputDecimal(value, label, places);
+  if (exact !== '0' && exact !== '1' && !exact.startsWith('0.')) {
+    const range = isPercent ? '0 to 100 percent' : '0 to 1';
+    throw new RangeError(`${label} must be from ${range}.`);
+  }
+  return Number(exact);
+}
+
+export function formatProbability(value) {
+  if (value > 0 && value < 0.0001) return '<0.01%';
+  if (value < 1 && value > 0.9999) return '>99.99%';
+  return probabilityPercent.format(value);
 }
 
 function countInRange(name, value, minimum, maximum) {
@@ -327,15 +365,23 @@ export function replay(pairs, result) {
   };
 }
 
+export function noCrossingStatus(policy, observedLooks, reachedHorizon) {
+  if (policy === 'fixed' && !reachedHorizon) return 'Final look not reached';
+  if (observedLooks === 0) return 'No scheduled looks observed';
+  if (!reachedHorizon) return 'No rejection yet';
+  return 'No rejection at observed looks';
+}
+
 export function auditCsv({ config, policies }) {
   const lines = [
     'horizon,stride,alpha,alternative,policy,discordances,lower_a_wins,upper_a_wins,null_first,null_cumulative,alt_first,alt_cumulative',
   ];
   const { horizon, stride, alpha, alternative } = config;
+  const alphaText = scaleDecimal(alpha);
   for (const name of POLICY_NAMES) {
     for (const row of policies[name].rows) {
       lines.push([
-        horizon, stride, alpha, alternative, name, row.n, row.lower, row.upper,
+        horizon, stride, alphaText, alternative, name, row.n, row.lower, row.upper,
         row.nullFirst, row.nullCumulative, row.altFirst, row.altCumulative,
       ].join(','));
     }

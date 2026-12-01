@@ -255,4 +255,6 @@ test('audit export provides every policy, provenance and unrounded numeric value
   assert.match(header, /null_first,null_cumulative,alt_first,alt_cumulative/);
   assert.equal(rows.length, 12);
   assert.match(rows.at(-1), /^12,5,0\.05,0\.6,anytime,12,/);
+  const tinyAlpha = auditCsv(audit({ horizon: 1, alpha: 1e-7 }));
+  assert.equal(tinyAlpha.split('\n')[1].split(',')[2], '0.0000001');
 });

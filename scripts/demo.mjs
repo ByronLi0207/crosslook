@@ -1,7 +1,10 @@
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import { audit, auditCsv, DEFAULT_CONFIG, demoPairs, parsePairsCsv, replay, scaleDecimal } from '../docs/engine.mjs';
+import {
+  audit, auditCsv, DEFAULT_CONFIG, demoPairs, formatProbability, noCrossingStatus,
+  parseAlternativeRate, parsePairsCsv, parseWholeNumber, replay, scaleDecimal,
+} from '../docs/engine.mjs';
 
 const MAX_CSV_BYTES = 4 * 1024 * 1024;
 const policyLabels = [
@@ -22,15 +25,6 @@ const help = `Usage: npm run --silent demo -- [options]
 
 Defaults: horizon 100, stride 1, alpha 0.05, alternative 0.60, synthetic pairs.
 `;
-
-function decimal(flag, value) {
-  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value)) {
-    throw new TypeError(`--${flag} must be a finite decimal number.`);
-  }
-  const parsed = Number(value);
-  if (!Number.isFinite(parsed)) throw new RangeError(`--${flag} must be a finite decimal number.`);
-  return parsed;
-}
 
 async function readPairs(filename) {
   const sizeError = 'The paired CSV exceeds the 4 MiB limit.';
@@ -62,7 +56,6 @@ function percentLabel(value) {
 }
 
 function printAudit(result) {
-  const pct = value => `${(value * 100).toFixed(2)}%`;
   const { horizon, alpha, alternative } = result.config;
   const lookCount = result.looks.length;
   const lookLabel = lookCount === 1 ? 'look' : 'looks';
@@ -70,7 +63,7 @@ function printAudit(result) {
   console.log(`               False positive   Power at q=${decimalLabel(alternative)}`);
   for (const [key, label] of policyLabels) {
     const { nullRisk, power } = result.policies[key];
-    console.log(label.padEnd(15) + pct(nullRisk).padStart(14) + pct(power).padStart(17));
+    console.log(label.padEnd(15) + formatProbability(nullRisk).padStart(14) + formatProbability(power).padStart(17));
   }
 }
 
@@ -80,9 +73,9 @@ function printReplay(observed, horizon, synthetic) {
   console.log(`${source} replay: ${pairCount} input pairs, ${discordant} discordant, ${monitored} monitored, ${rows.length} scheduled looks reached.`);
   for (const [key, label] of policyLabels) {
     const crossing = firstCrossings[key];
-    let status = 'No rejection at observed looks';
-    if (crossing) status = `First rejects at discordance ${crossing.n} (pair ${crossing.pairIndex})`;
-    else if (key === 'fixed' && monitored < horizon) status = 'Final look not reached';
+    const status = crossing
+      ? `First rejects at discordance ${crossing.n} (pair ${crossing.pairIndex})`
+      : noCrossingStatus(key, rows.length, monitored === horizon);
     console.log(`${label.padEnd(15)}${status}`);
   }
 }
@@ -105,10 +98,12 @@ async function main() {
     return;
   }
 
-  const config = { ...DEFAULT_CONFIG };
-  for (const key of Object.keys(config)) {
-    if (values[key] !== undefined) config[key] = key === 'alpha' ? values[key] : decimal(key, values[key]);
-  }
+  const config = {
+    horizon: parseWholeNumber(values.horizon ?? DEFAULT_CONFIG.horizon, 'Horizon'),
+    stride: parseWholeNumber(values.stride ?? DEFAULT_CONFIG.stride, 'Look stride'),
+    alpha: values.alpha ?? DEFAULT_CONFIG.alpha,
+    alternative: parseAlternativeRate(values.alternative ?? DEFAULT_CONFIG.alternative),
+  };
   const result = audit(config);
   const input = values.pairs === undefined ? null : await readPairs(values.pairs);
   if (values.csv) {

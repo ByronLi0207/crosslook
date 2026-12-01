@@ -83,6 +83,56 @@ test('CLI keeps decimal alpha on both sides of an exact threshold', () => {
   assert.match(precise.stdout, /^Target 6\.2499999999999999%/m);
 });
 
+test('CLI rejects invalid decimals before conversion can round them onto a valid bound', () => {
+  for (const [flag, value, message] of [
+    ['horizon', '6.0000000000000001', /horizon.*whole number/i],
+    ['horizon', '1000.00000000000001', /horizon.*whole number/i],
+    ['stride', '2.9999999999999999', /stride.*whole number/i],
+    ['alternative', '1.0000000000000000001', /alternative.*0.*1/i],
+    ['alternative', '-1e-400', /alternative.*0.*1/i],
+  ]) {
+    const result = run('--csv', `--${flag}=${value}`);
+    assert.equal(result.status, 1, `--${flag}=${value}`);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, message);
+  }
+
+  const exact = run('--csv', '--horizon', '1e1', '--stride', '5.0', '--alternative', '+1.00');
+  assert.equal(exact.status, 0, exact.stderr);
+  assert.match(exact.stdout, /^10,5,0\.05,1,fixed,/m);
+});
+
+test('CLI distinguishes tiny positive probabilities from zero', () => {
+  const flags = ['--horizon', '17', '--stride', '17', '--alpha', '0.00002', '--alternative', '0.5'];
+  const result = run(...flags);
+  assert.equal(result.status, 0, result.stderr);
+  for (const policy of ['Final only', 'Repeated', 'Alpha spending']) {
+    assert.match(result.stdout, new RegExp(`^${policy} +<0\\.01% +<0\\.01%$`, 'm'));
+  }
+  assert.match(result.stdout, /^Anytime-valid +0\.00% +0\.00%$/m);
+  const csv = run('--csv', ...flags);
+  assert.equal(csv.status, 0, csv.stderr);
+  const fixed = csv.stdout.split('\n')[1].split(',');
+  assert.equal(Number(fixed[9]), 2 ** -16);
+});
+
+test('CLI distinguishes zero-look, partial, and complete replays', t => {
+  const input = sampleFile(t, 'a,b\n1,0\n1,1\n0,1\n0,0\n');
+  for (const [horizon, stride, scheduledLooks, fixedStatus, otherStatus] of [
+    ['6', '5', 0, 'Final look not reached', 'No scheduled looks observed'],
+    ['6', '2', 1, 'Final look not reached', 'No rejection yet'],
+    ['2', '1', 2, 'No rejection at observed looks', 'No rejection at observed looks'],
+  ]) {
+    const result = run('--horizon', horizon, '--stride', stride, '--pairs', input);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, new RegExp(`${scheduledLooks} scheduled looks reached`));
+    assert.match(result.stdout, new RegExp(`^Final only +${fixedStatus}$`, 'm'));
+    for (const policy of ['Repeated', 'Alpha spending', 'Anytime-valid']) {
+      assert.match(result.stdout, new RegExp(`^${policy} +${otherStatus}$`, 'm'));
+    }
+  }
+});
+
 test('CLI rejects invalid settings and malformed or oversized input before emitting CSV', t => {
   const input = sampleFile(t, 'a,b\n1,2\n');
   for (const [args, message] of [
