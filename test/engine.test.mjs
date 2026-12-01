@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   audit, auditCsv, DEFAULT_CONFIG, demoPairs, exactPValue, logEValue,
-  MAX_PAIRS, parsePairsCsv, replay,
+  MAX_PAIRS, parsePairsCsv, replay, scaleDecimal,
 } from '../docs/engine.mjs';
 
 const close = (actual, expected, tolerance = 1e-12) => {
@@ -45,6 +45,63 @@ test('short paths enumerate raw rejection without double counting', () => {
   });
 });
 
+test('enumerating all short paths agrees for four rules with an off-stride final and spending tie', () => {
+  const horizon = 7;
+  const alpha = 0.21875;
+  const alternative = 0.6875;
+  const { looks, policies } = audit({ horizon, stride: 4, alpha, alternative });
+  assert.deepEqual(looks, [4, 7]);
+  assert.equal(policies.spending.rows[0].nullFirst, alpha * 4 / horizon);
+
+  const paths = Array.from({ length: 2 ** horizon }, (_, mask) => {
+    const wins = [0];
+    for (let i = 0; i < horizon; i++) wins.push(wins.at(-1) + ((mask >> i) & 1));
+    const totalWins = wins.at(-1);
+    return { wins, probability: alternative ** totalWins * (1 - alternative) ** (horizon - totalWins) };
+  });
+  function choose(n, k) {
+    let value = 1;
+    for (let i = 1; i <= k; i++) value = value * (n + 1 - i) / i;
+    return value;
+  }
+
+  for (const [name, policy] of Object.entries(policies)) {
+    let survivors = paths;
+    for (const [index, n] of [4, 7].entries()) {
+      const score = path => Math.min(path.wins[n], n - path.wins[n]);
+      let cutoff = -1;
+      let tailCount = 0;
+      for (let k = 0; k <= n / 2; k++) {
+        tailCount += choose(n, k);
+        let admissible;
+        switch (name) {
+          case 'spending': {
+            const proposed = paths.length - survivors.length + survivors.filter(path => score(path) <= k).length;
+            admissible = proposed / paths.length <= alpha * n / horizon;
+            break;
+          }
+          case 'anytime':
+            admissible = alpha * 2 ** n >= (n + 1) * choose(n, k);
+            break;
+          default:
+            admissible = (name === 'naive' || n === horizon) && 2 * tailCount / 2 ** n <= alpha;
+        }
+        if (admissible) cutoff = k;
+      }
+      const hits = survivors.filter(path => score(path) <= cutoff);
+      survivors = survivors.filter(path => score(path) > cutoff);
+      const row = policy.rows[index];
+      const label = `${name}, n=${n}`;
+      assert.equal(row.lower, cutoff === -1 ? null : cutoff, label);
+      assert.equal(row.upper, cutoff === -1 ? null : n - cutoff, label);
+      assert.equal(row.nullFirst, hits.length / paths.length, label);
+      assert.equal(row.nullCumulative, 1 - survivors.length / paths.length, label);
+      assert.equal(row.altFirst, hits.reduce((sum, path) => sum + path.probability, 0), label);
+      assert.equal(row.altCumulative, 1 - survivors.reduce((sum, path) => sum + path.probability, 0), label);
+    }
+  }
+});
+
 test('decision thresholds include exact equality for the exact test and e-process', () => {
   assert.equal(exactPValue(5, 5), 0.0625);
   const testTie = audit({ horizon: 5, stride: 9, alpha: 0.0625, alternative: 0.5 });
@@ -55,6 +112,47 @@ test('decision thresholds include exact equality for the exact test and e-proces
   assert.equal(audit({ ...eTie.config, alpha: 0.18749999999999997 }).policies.anytime.nullRisk, 0);
   close(logEValue(5, 5), Math.log(32 / 6));
   assert.equal(logEValue(0, 0), 0);
+});
+
+test('decimal alpha text distinguishes both sides of an inclusive cutoff', () => {
+  for (const [horizon, below, at, above, mass] of [
+    [5, '0.062499999999999999', '6.25e-2', '0.062500000000000001', 0.0625],
+    [6, '0.031249999999999999', '.0312500', '0.031250000000000001', 0.03125],
+  ]) {
+    for (const [alpha, expected] of [[below, 0], [at, mass], [above, mass]]) {
+      const result = audit({ horizon, stride: horizon, alpha });
+      for (const name of ['fixed', 'naive', 'spending']) {
+        assert.equal(result.policies[name].nullRisk, expected, `${name}, alpha=${alpha}`);
+      }
+      const canonical = alpha === at ? String(mass) : alpha;
+      assert.equal(result.config.alpha, canonical);
+      assert.equal(auditCsv(result).split('\n')[1].split(',')[2], canonical);
+    }
+  }
+  assert.equal(audit({ alpha: Number.MIN_VALUE }).config.alpha, Number.MIN_VALUE);
+  assert.throws(() => audit({ alpha: '1.000000000000000001' }), /strictly between/i);
+});
+
+test('decimal scaling preserves precision through shifts and bounds input size', () => {
+  assert.equal(scaleDecimal('6.2499999999999999', -2), '0.062499999999999999');
+  assert.equal(scaleDecimal('0.062499999999999999', 2), '6.2499999999999999');
+  assert.equal(scaleDecimal('+000.62500E+1'), '6.25');
+  assert.equal(scaleDecimal('-000.000'), '0');
+  assert.equal(scaleDecimal('1e-1000'), `0.${'0'.repeat(999)}1`);
+  for (const value of ['0.05\n', '0x10', '1e-1001', `0.${'1'.repeat(129)}`, '0'.repeat(2049)]) {
+    assert.throws(() => scaleDecimal(value), RangeError);
+  }
+});
+
+test('a tiny positive first crossing equals the mass of two unanimous paths', () => {
+  const { policies } = audit({ horizon: 100, stride: 100, alpha: '2e-30', alternative: 0.5 });
+  for (const name of ['fixed', 'naive', 'spending']) {
+    const [row] = policies[name].rows;
+    assert.deepEqual([row.lower, row.upper], [0, 100]);
+    assert.equal(row.nullFirst, 2 ** -99);
+    assert.equal(row.altFirst, 2 ** -99);
+  }
+  assert.equal(policies.anytime.rows[0].nullFirst, 0);
 });
 
 test('spending and anytime stay within the relevant bounds through each look', () => {

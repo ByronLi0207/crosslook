@@ -8,6 +8,42 @@ export const DEFAULT_CONFIG = Object.freeze({
 });
 
 const POLICY_NAMES = ['fixed', 'naive', 'spending', 'anytime'];
+const MAX_DECIMAL_LENGTH = 2048;
+const MAX_SIGNIFICANT_DIGITS = 128;
+const MAX_DECIMAL_EXPONENT = 1000;
+
+// Shift the decimal point without a binary64 conversion of string inputs.
+export function scaleDecimal(value, places = 0) {
+  const text = typeof value === 'number' && Number.isFinite(value) ? String(value) : value;
+  if (typeof text !== 'string' || text.length > MAX_DECIMAL_LENGTH) {
+    throw new RangeError(`Use a decimal literal of at most ${MAX_DECIMAL_LENGTH} characters.`);
+  }
+  const match = /^([+-]?)(?:(\d+)(?:\.(\d*))?|\.(\d+))(?:[eE]([+-]?\d+))?$/.exec(text);
+  if (!match || match[0] !== text) throw new RangeError('Use a finite decimal literal.');
+  const [, sign, whole = '', fractionWithWhole, fractionOnly, exponent = '0'] = match;
+  const exponentValue = Number(exponent);
+  if (!Number.isInteger(places) || Math.abs(places) > MAX_DECIMAL_EXPONENT
+    || Math.abs(exponentValue) > MAX_DECIMAL_EXPONENT) {
+    throw new RangeError(`Decimal exponents and shifts must be within ${MAX_DECIMAL_EXPONENT} of zero.`);
+  }
+
+  const fraction = fractionWithWhole ?? fractionOnly ?? '';
+  const digits = (whole + fraction).replace(/^0+/, '');
+  if (!digits.length) return '0';
+  const significant = digits.replace(/0+$/, '');
+  if (significant.length > MAX_SIGNIFICANT_DIGITS) {
+    throw new RangeError(`Use at most ${MAX_SIGNIFICANT_DIGITS} significant decimal digits.`);
+  }
+  const point = digits.length - fraction.length + exponentValue + places;
+  if (Math.abs(point - 1) > MAX_DECIMAL_EXPONENT) {
+    throw new RangeError(`The decimal magnitude is outside the supported exponent range of ${MAX_DECIMAL_EXPONENT}.`);
+  }
+
+  const prefix = sign === '-' ? '-' : '';
+  if (point <= 0) return `${prefix}0.${'0'.repeat(-point)}${significant}`;
+  if (point >= significant.length) return prefix + significant.padEnd(point, '0');
+  return `${prefix}${significant.slice(0, point)}.${significant.slice(point)}`;
+}
 
 function countInRange(name, value, minimum, maximum) {
   if (!Number.isInteger(value) || value < minimum || value > maximum) {
@@ -23,24 +59,19 @@ function validatedConfig({
 } = {}) {
   countInRange('Horizon', horizon, 1, MAX_HORIZON);
   countInRange('Look stride', stride, 1, MAX_HORIZON);
-  if (!Number.isFinite(alpha) || alpha <= 0 || alpha >= 1) {
+  let alphaText;
+  try {
+    alphaText = scaleDecimal(alpha);
+  } catch (error) {
+    throw new RangeError(`Invalid alpha. ${error.message}`);
+  }
+  if (!alphaText.startsWith('0.')) {
     throw new RangeError('Alpha must be strictly between 0 and 1.');
   }
   if (!Number.isFinite(alternative) || alternative < 0 || alternative > 1) {
     throw new RangeError('Alternative A win probability must be between 0 and 1.');
   }
-  return { horizon, stride, alpha, alternative };
-}
-
-// Compare with the shortest decimal representation of alpha, exactly.
-function decimalFraction(value) {
-  const [coefficient, exponent = '0'] = value.toString().split('e');
-  const [whole, fraction = ''] = coefficient.split('.');
-  const digits = BigInt(whole + fraction);
-  const scale = fraction.length - Number(exponent);
-  return scale >= 0
-    ? [digits, 10n ** BigInt(scale)]
-    : [digits * 10n ** BigInt(-scale), 1n];
+  return { horizon, stride, alpha: typeof alpha === 'string' ? alphaText : alpha, alternative };
 }
 
 function binomial(n, k) {
@@ -159,7 +190,9 @@ function recordLook(state, n, cutoff) {
 export function audit(options) {
   const config = validatedConfig(options);
   const { horizon, stride, alpha, alternative } = config;
-  const [alphaNumerator, alphaDenominator] = decimalFraction(alpha);
+  const alphaDigits = scaleDecimal(alpha).slice(2);
+  const alphaNumerator = BigInt(alphaDigits);
+  const alphaDenominator = 10n ** BigInt(alphaDigits.length);
   const spendDenominator = alphaDenominator * BigInt(horizon);
   const states = Object.fromEntries(POLICY_NAMES.map(name => [
     name, { counts: [1n], weights: [1], removed: 0n, power: 0, rows: [] },

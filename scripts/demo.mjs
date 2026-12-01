@@ -1,7 +1,7 @@
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import { audit, auditCsv, DEFAULT_CONFIG, demoPairs, parsePairsCsv, replay } from '../docs/engine.mjs';
+import { audit, auditCsv, DEFAULT_CONFIG, demoPairs, parsePairsCsv, replay, scaleDecimal } from '../docs/engine.mjs';
 
 const MAX_CSV_BYTES = 4 * 1024 * 1024;
 const policyLabels = [
@@ -14,7 +14,7 @@ const help = `Usage: npm run --silent demo -- [options]
 
   --horizon <n>       Planned number of discordances (1-1000)
   --stride <n>        Interval between scheduled looks (1-1000)
-  --alpha <number>    Nominal false-positive target as a fraction (0 < alpha < 1)
+  --alpha <decimal>   Exact decimal false-positive target (0 < alpha < 1)
   --alternative <q>   A-win probability among discordances (0 <= q <= 1)
   --pairs <file>      Replay a local a,b CSV (up to 100,000 pairs and 4 MiB)
   --csv               Write the design results as CSV
@@ -57,9 +57,8 @@ function decimalLabel(value) {
 }
 
 function percentLabel(value) {
-  const [coefficient, exponent = '0'] = String(value).split('e');
-  const percentage = Number(`${coefficient}e${Number(exponent) + 2}`);
-  return `${decimalLabel(percentage)}%`;
+  const [whole, fraction = ''] = scaleDecimal(value, 2).split('.');
+  return `${whole}.${fraction.padEnd(2, '0')}%`;
 }
 
 function printAudit(result) {
@@ -77,11 +76,6 @@ function printAudit(result) {
 
 function printReplay(observed, horizon, synthetic) {
   const { discordant, firstCrossings, monitored, pairCount, rows } = observed;
-  const { naive } = firstCrossings;
-  if (synthetic && naive) {
-    console.log(`Synthetic replay: repeated p-value first rejects at discordance ${naive.n} (pair ${naive.pairIndex}).`);
-    return;
-  }
   const source = synthetic ? 'Synthetic' : 'Local';
   console.log(`${source} replay: ${pairCount} input pairs, ${discordant} discordant, ${monitored} monitored, ${rows.length} scheduled looks reached.`);
   for (const [key, label] of policyLabels) {
@@ -113,7 +107,7 @@ async function main() {
 
   const config = { ...DEFAULT_CONFIG };
   for (const key of Object.keys(config)) {
-    if (values[key] !== undefined) config[key] = decimal(key, values[key]);
+    if (values[key] !== undefined) config[key] = key === 'alpha' ? values[key] : decimal(key, values[key]);
   }
   const result = audit(config);
   const input = values.pairs === undefined ? null : await readPairs(values.pairs);

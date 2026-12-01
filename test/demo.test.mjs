@@ -38,6 +38,37 @@ test('CLI replay reports the observed first crossing and an unreached final look
   assert.ok(!result.stdout.includes('local-pairs.csv'));
 });
 
+test('synthetic replay prints all four policies with their own crossing or status', () => {
+  const allCross = run('--horizon', '6', '--alpha', '0.4');
+  assert.equal(allCross.status, 0, allCross.stderr);
+  assert.match(allCross.stdout, /Final only +First rejects at discordance 6 \(pair 8\)/);
+  assert.match(allCross.stdout, /Repeated +First rejects at discordance 3 \(pair 4\)/);
+  assert.match(allCross.stdout, /Alpha spending +First rejects at discordance 4 \(pair 5\)/);
+  assert.match(allCross.stdout, /Anytime-valid +First rejects at discordance 4 \(pair 5\)/);
+
+  const threeCross = run('--horizon', '6', '--stride', '3');
+  assert.equal(threeCross.status, 0, threeCross.stderr);
+  for (const label of ['Final only', 'Repeated', 'Alpha spending']) {
+    assert.match(threeCross.stdout, new RegExp(`${label} +First rejects at discordance 6 \\(pair 8\\)`));
+  }
+  assert.match(threeCross.stdout, /Anytime-valid +No rejection at observed looks/);
+  assert.match(run('--horizon', '101').stdout, /Final only +Final look not reached/);
+});
+
+test('CLI keeps decimal alpha on both sides of an exact threshold', () => {
+  const flags = ['--horizon', '5', '--stride', '5'];
+  for (const [alpha, mass] of [
+    ['0.062499999999999999', 0], ['0.0625', 0.0625], ['0.062500000000000001', 0.0625],
+  ]) {
+    const result = run('--csv', ...flags, '--alpha', alpha);
+    assert.equal(result.status, 0, result.stderr);
+    const fixed = result.stdout.split('\n')[1].split(',');
+    assert.equal(fixed[2], alpha);
+    assert.equal(Number(fixed[8]), mass);
+  }
+  assert.match(run(...flags, '--alpha', '0.062499999999999999').stdout, /^Target 6\.2499999999999999%/m);
+});
+
 test('CLI rejects invalid settings and malformed or oversized input before emitting CSV', t => {
   const input = sampleFile(t, 'a,b\n1,2\n');
   for (const [args, message] of [
