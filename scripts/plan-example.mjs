@@ -1,18 +1,20 @@
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import {
-  audit, DEFAULT_CONFIG, formatProbability, MAX_HORIZON, MAX_PAIRS,
+  audit, auditCsv, DEFAULT_CONFIG, formatProbability, MAX_HORIZON, MAX_PAIRS,
   parseWholeNumber, POLICY_LABELS, scaleDecimal,
 } from '../docs/engine.mjs';
 
-const help = `Usage: node scripts/plan-example.mjs [options]
+const help = `Usage: crosslook plan [options]
 
   --pilot-discordance <p>  Discordant fraction among paired cases (0 to 1)
   --paired-lift <delta>    A minus B accuracy as a signed fraction (-p to p)
   --case-cap <n>          Total paired cases (0 to ${MAX_PAIRS})
   --horizon <n>           Planned discordances (1 to ${MAX_HORIZON})
   --stride <n>            Interval between scheduled looks (1 to ${MAX_HORIZON})
-  --alpha <decimal>       Exact decimal null-risk ceiling (0 < alpha < 1)
+  --alpha <decimal>       False-positive target (0 < alpha < 1)
+  --csv                   Write the design and per-look cutoffs as CSV
+  --details               Show uncapped expected discordances and model assumptions
   --help                  Show these options
 
 Defaults: pilot discordance 0.4, paired lift 0.08, case cap 250,
@@ -67,8 +69,9 @@ export function summarizeCaseCap({ config, policies }, discordanceProbability, c
   return { reachHorizon: reach[horizon] ?? 0, results };
 }
 
-function main() {
+export function runPlan(args) {
   const { values } = parseArgs({
+    args,
     options: {
       'pilot-discordance': { type: 'string' },
       'paired-lift': { type: 'string' },
@@ -76,6 +79,8 @@ function main() {
       horizon: { type: 'string' },
       stride: { type: 'string' },
       alpha: { type: 'string' },
+      csv: { type: 'boolean' },
+      details: { type: 'boolean' },
       help: { type: 'boolean' },
     },
   });
@@ -107,28 +112,41 @@ function main() {
   const q = pilotDiscordance === 0 ? 0.5 : (1 + pairedLift / pilotDiscordance) / 2;
 
   const design = audit({ horizon, stride, alpha, alternative: q });
+  if (values.csv) {
+    process.stdout.write(auditCsv(design));
+    return;
+  }
+
   const { reachHorizon, results } = summarizeCaseCap(design, pilotDiscordance, totalCaseCap);
-  const qLabel = q.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 16 });
   const [ceilingWhole, ceilingFraction = ''] = scaleDecimal(design.config.alpha, 2).split('.');
   const ceilingLabel = `${ceilingWhole}.${ceilingFraction.padEnd(2, '0')}%`;
-  console.log(`Pilot discordance ${formatProbability(pilotDiscordance)}, paired lift ${formatProbability(pairedLift)}, q=${qLabel}.`);
-  if (pilotDiscordance === 0) console.log('At zero pilot discordance, q is a reference value for the horizon-only calculation.');
-  console.log(`Horizon ${horizon}, look stride ${stride}, case cap ${totalCaseCap}, null-risk ceiling ${ceilingLabel}.`);
-  console.log('Cases are independent, and their discordance indicators are independent of the sequence of discordant signs.');
-  console.log(`Chance of reaching the horizon by the case cap: ${formatProbability(reachHorizon)}.`);
-  console.table(results.map(row => ({
-    Rule: POLICY_LABELS[row.policy],
-    'Null risk': formatProbability(row.nullRisk),
-    'Fits ceiling': row.fitsCeiling ? 'Yes' : 'No',
-    'Power through horizon': formatProbability(row.power),
-    'Expected discordances without case cap': row.expectedDiscordances.toFixed(2),
-    'Power by case cap': formatProbability(row.powerByCaseCap),
-  })));
+  const [liftWhole, liftFraction = ''] = scaleDecimal(liftText, 2).split('.');
+  const liftLabel = `${liftWhole}.${liftFraction.padEnd(2, '0')}`;
+  console.log(`Chance of reaching ${horizon} discordant pairs within ${totalCaseCap} cases: ${formatProbability(reachHorizon)}.`);
+  console.log(`Pilot disagreement ${formatProbability(pilotDiscordance)}. Accuracy change for A minus B: ${liftLabel} percentage points.`);
+  console.log(`The false-positive target is ${ceilingLabel} across ${design.looks.length} scheduled looks through the horizon.`);
+  console.log('Rule              False positive   Fits target   Power at horizon   Power by case cap');
+  for (const row of results) {
+    const policy = design.policies[row.policy];
+    const risk = formatProbability(row.nullRisk, policy.nullEndpoint);
+    const power = formatProbability(row.power, policy.powerEndpoints.total);
+    const fits = row.fitsCeiling ? 'Yes' : 'No';
+    console.log(POLICY_LABELS[row.policy].padEnd(18) + risk.padStart(14) + fits.padStart(14) + power.padStart(19) + formatProbability(row.powerByCaseCap).padStart(20));
+  }
+  if (pilotDiscordance === 0) console.log('With no discordances, power at the horizon uses equal A and B win probabilities as a reference.');
+  console.log('Use --csv > design.csv to save the cutoffs for each look.');
+  if (values.details) {
+    console.log('Cases are independent, and their discordance indicators are independent of the sequence of discordant signs.');
+    console.log('Expected discordances without the case cap:');
+    for (const row of results) {
+      console.log(`${POLICY_LABELS[row.policy]}: ${row.expectedDiscordances.toFixed(2)}`);
+    }
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    main();
+    runPlan(process.argv.slice(2));
   } catch (error) {
     console.error(`Crosslook: ${error.message}\nUse --help for usage.`);
     process.exitCode = 1;

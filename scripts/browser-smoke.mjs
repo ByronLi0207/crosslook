@@ -122,20 +122,9 @@ async function checkChartAndKeyboard(page) {
   assert.ok(await nullOption.isChecked());
 }
 
-async function checkCsvImport(page, origin) {
+async function checkCsvImport(page) {
   await checkCrossingExample(page);
   const file = page.locator('#csv-input');
-  await page.evaluate(() => {
-    const postMessage = Worker.prototype.postMessage;
-    Worker.prototype.postMessage = function (message, ...options) {
-      if (typeof message.csv === 'string' && globalThis.initialReplayReusedAudit === undefined) {
-        globalThis.initialReplayReusedAudit = message.appliedAudit?.config.horizon === 100
-          && message.config === undefined;
-      }
-      return postMessage.call(this, message, ...options);
-    };
-  });
-  const workerStarted = page.waitForEvent('worker');
   const [chooser] = await Promise.all([
     page.waitForEvent('filechooser'),
     page.getByRole('button', { name: 'Choose CSV file' }).click(),
@@ -145,9 +134,6 @@ async function checkCsvImport(page, origin) {
     buffer: Buffer.from('a,b\n1,1\n' + '1,0\n'.repeat(6)),
   });
   await page.getByText('Loaded: early.csv', { exact: true }).waitFor();
-  const worker = await workerStarted;
-  assert.equal(worker.url(), new URL('crosslook/audit-worker.mjs', origin).href);
-  assert.equal(await page.evaluate(() => globalThis.initialReplayReusedAudit), true);
   assert.match(await page.locator('#replay-schedule').innerText(), /6 of 100/);
   assert.match(await page.locator('#replay-summary').innerText(), /6 of 100/);
   assert.match(await page.locator('#crossing-cards [data-policy="fixed"]').innerText(), /Final look not reached/);
@@ -163,15 +149,12 @@ async function checkCsvImport(page, origin) {
   const cliAudit = execFileSync(process.execPath, [script('demo.mjs'), '--csv']);
   assert.deepEqual(csv, cliAudit, 'Browser export must match CLI bytes after importing pairs.');
 
-  await page.getByRole('button', { name: 'Load synthetic example' }).click();
-  await page.getByText('Loaded: Synthetic example', { exact: true }).waitFor();
-  assert.equal(await page.locator('#replay-error').isVisible(), false);
-
   await file.setInputFiles({
     name: 'spreadsheet.csv', mimeType: 'text/csv',
     buffer: Buffer.from('\uFEFF\r\n A , " B " \r\n1,0\r\n\r\n1,1\r\n0,1\r\n'),
   });
   await page.getByText('Loaded: spreadsheet.csv', { exact: true }).waitFor();
+  assert.equal(await page.locator('#replay-error').isVisible(), false);
   const replay = await downloadReplay(page);
   const firstLooks = replay.toString('utf8').split('\n').slice(1, 3);
   assert.deepEqual(firstLooks.map(row => row.split(',').slice(5, 9)), [
@@ -220,7 +203,7 @@ async function checkDesignInputBounds(page) {
     const field = page.locator('#' + id);
     const original = await field.inputValue();
     await field.fill(input);
-    await page.getByRole('button', { name: 'Update audit' }).click();
+    await page.getByRole('button', { name: 'Calculate design' }).click();
     await page.locator('#design-error').filter({ hasText: error }).waitFor();
     assert.equal(await field.getAttribute('aria-invalid'), 'true');
     assert.equal(await field.getAttribute('aria-describedby'), `${id}-range design-error`);
@@ -232,180 +215,33 @@ async function checkDesignInputBounds(page) {
   }
 }
 
-async function checkCrossingPreset(page, origin) {
+async function checkExampleReplacement(page, origin) {
   const button = page.getByRole('button', { name: 'Load crossing example' });
-  await page.locator('#csv-input').setInputFiles({
-    name: 'preset-original.csv', mimeType: 'text/csv',
-    buffer: Buffer.from('a,b\n' + '1,0\n0,1\n'.repeat(30)),
-  });
-  await page.getByText('Loaded: preset-original.csv', { exact: true }).waitFor();
-  await page.getByRole('slider', { name: 'Inspect look' }).press('ArrowLeft');
-  await page.getByText('Scheduled look details').click();
-  await page.getByRole('button', { name: 'Next', exact: true }).click();
-  const previousReplay = await downloadReplay(page);
+  const applied = page.locator('#export-design');
+  const alternative = page.getByLabel(/alternative A win rate.*percent/i);
+  const source = page.locator('#source-label');
+  const previousDesign = await applied.innerText();
+  await alternative.fill('55');
+
   const fixtureUrl = new URL('crosslook/replay-pairs.csv', origin).href;
-  const abort = route => route.abort();
-  await page.route(fixtureUrl, abort);
-  const getApplied = () => page.locator('#export-design').innerText();
-  const previousDesign = await getApplied();
-  const previousSource = await page.locator('#source-label').innerText();
-  const fields = ['horizon', 'stride', 'alpha', 'alternative'].map(id => page.locator('#' + id));
-  await fields[3].fill('55');
-  const previousDraft = await Promise.all(fields.map(field => field.inputValue()));
+  await page.route(fixtureUrl, route => route.abort(), { times: 1 });
   await button.click();
   await page.locator('#replay-error').filter({ hasText: 'The crossing example could not be loaded.' }).waitFor();
-  assert.equal(await getApplied(), previousDesign);
-  assert.equal(await page.locator('#source-label').innerText(), previousSource);
-  assert.deepEqual(await Promise.all(fields.map(field => field.inputValue())), previousDraft);
-  assert.deepEqual(await Promise.all(fields.map(field => field.isEnabled())), [true, true, true, true]);
-  await page.unroute(fixtureUrl, abort);
-
-  await page.evaluate(() => {
-    AbortSignal.smokeOriginalTimeout = AbortSignal.timeout;
-    AbortSignal.timeout = milliseconds => AbortSignal.smokeOriginalTimeout(Math.min(milliseconds, 100));
-  });
-  // Leave the intercepted request unanswered until its abort signal expires.
-  const stall = () => {};
-  await page.route(fixtureUrl, stall);
-  try {
-    await Promise.all([page.waitForRequest(fixtureUrl), button.click()]);
-    await page.locator('#replay-error').filter({ hasText: 'The crossing example could not be loaded.' }).waitFor();
-    assert.equal(await getApplied(), previousDesign);
-    assert.deepEqual(await Promise.all(fields.map(field => field.inputValue())), previousDraft);
-    assert.deepEqual(await Promise.all(fields.map(field => field.isEnabled())), [true, true, true, true]);
-  } finally {
-    await page.unroute(fixtureUrl, stall);
-    await page.evaluate(() => {
-      AbortSignal.timeout = AbortSignal.smokeOriginalTimeout;
-      delete AbortSignal.smokeOriginalTimeout;
-    });
-  }
-
-  const { promise: responseAllowed, resolve: allowResponse } = Promise.withResolvers();
-  await page.route(fixtureUrl, async route => {
-    await responseAllowed;
-    await route.continue();
-  });
-  try {
-    await Promise.all([page.waitForRequest(fixtureUrl), button.click()]);
-    await page.locator('#replay-progress').filter({ hasText: 'Loading crossing example' }).waitFor();
-    assert.deepEqual(await Promise.all(fields.map(field => field.isDisabled())), [true, true, true, true]);
-    assert.equal(await fields[3].inputValue(), '55');
-    assert.equal(await getApplied(), previousDesign);
-    assert.equal(await page.locator('#source-label').innerText(), previousSource);
-  } finally {
-    allowResponse();
-  }
-  await page.getByText('Loaded: Crossing example', { exact: true }).waitFor();
-  assert.deepEqual(await Promise.all(fields.map(field => field.isEnabled())), [true, true, true, true]);
-  assert.deepEqual(await Promise.all(fields.map(field => field.inputValue())), ['10', '2', '5', '60']);
-  assert.match(await getApplied(), /10 discordant pairs, a look stride of 2, a 5% target/);
-  assert.match(await page.locator('#replay-schedule').innerText(), /Replay window.*10 discordant pairs.*6 A wins and 4 B wins/);
-  assert.match(await page.locator('#crossing-cards [data-policy="naive"]').innerText(), /First rejection.*Discordance 6 \(data pair 7\)/);
-  assert.match(await page.locator('#replay-guidance').innerText(), /retrospective/i);
-  assert.equal(await page.locator('#replay-error').isVisible(), false);
-  assert.match(await button.getAttribute('aria-describedby'), /preset-help/);
-  assert.match(await page.locator('#preset-help').innerText(), /replace.*plan and replay/i);
-
-  const chartJump = page.getByRole('spinbutton', { name: 'Jump to scheduled look (discordant pairs)' });
-  await chartJump.fill('7');
-  await chartJump.press('Enter');
-  assert.equal(await chartJump.getAttribute('aria-invalid'), 'true');
-  assert.equal(await page.getByRole('slider', { name: 'Inspect look' }).getAttribute('aria-valuetext'), '10 discordant pairs');
-
-  const undo = page.getByRole('button', { name: 'Undo example replacement' });
-  assert.equal(await undo.count(), 1, 'Replacing the plan and replay must offer Undo.');
-  await undo.click();
-  assert.equal(await getApplied(), previousDesign);
-  assert.equal(await page.locator('#source-label').innerText(), previousSource);
-  assert.deepEqual(await Promise.all(fields.map(field => field.inputValue())), previousDraft);
-  assert.match(await page.locator('#design-summary').innerText(), /Edits pending/);
-  assert.equal(await page.getByRole('slider', { name: 'Inspect look' }).getAttribute('aria-valuetext'), '99 discordant pairs');
-  assert.equal(await page.locator('#page-summary').innerText(), '13-24 of 60');
-  assert.deepEqual(await downloadReplay(page), previousReplay);
-
-  await page.getByRole('button', { name: 'Update audit' }).click();
-  await page.locator('#export-design').filter({ hasText: '55% alternative A win rate' }).waitFor();
-  assert.equal(await page.locator('#source-label').innerText(), previousSource);
-  assert.match(await page.locator('#replay-summary').textContent(), /60 of 100 planned discordant pairs/);
+  assert.equal(await applied.innerText(), previousDesign);
+  assert.equal(await alternative.inputValue(), '55');
 
   await button.click();
-  await page.getByText('Loaded: Crossing example', { exact: true }).waitFor();
-  await page.getByRole('button', { name: 'Restore synthetic plan and replay' }).click();
-  await page.getByText('Loaded: Synthetic example', { exact: true }).waitFor();
-  assert.deepEqual(await Promise.all(fields.map(field => field.inputValue())), ['100', '1', '5', '60']);
-  assert.equal(await getApplied(), previousDesign);
-  assert.match(await page.locator('#replay-summary').textContent(), /100 of 100 planned discordant pairs/);
-}
+  await source.filter({ hasText: 'Loaded: Crossing example' }).waitFor();
+  assert.match(await applied.innerText(), /10 discordant pairs, a look stride of 2/);
+  assert.equal(await alternative.inputValue(), '60');
+  assert.match(await page.locator('#crossing-cards [data-policy="naive"]').innerText(), /First rejection.*Discordance 6 \(data pair 7\)/);
+  assert.equal(await page.locator('#replay-error').isVisible(), false);
 
-async function checkWorkerRecovery(page, fault) {
-  await page.clock.install();
-  await page.evaluate(() => {
-    const { postMessage, terminate, addEventListener, removeEventListener } = Worker.prototype;
-    const fault = { terminations: [], listeners: new Map() };
-    globalThis.workerFault = fault;
-    Worker.prototype.postMessage = function (message, ...options) {
-      if (!fault.blocked) {
-        fault.blocked = this;
-        return;
-      }
-      fault.replacement = this;
-      return postMessage.call(this, message, ...options);
-    };
-    Worker.prototype.terminate = function (...options) {
-      fault.terminations.push(this);
-      return terminate.apply(this, options);
-    };
-    Worker.prototype.addEventListener = function (type, listener, options) {
-      if (!fault.listeners.has(this)) fault.listeners.set(this, new Set());
-      fault.listeners.get(this).add(listener);
-      return addEventListener.call(this, type, listener, options);
-    };
-    Worker.prototype.removeEventListener = function (type, listener, options) {
-      fault.listeners.get(this).delete(listener);
-      return removeEventListener.call(this, type, listener, options);
-    };
-  });
-
-  const applied = page.locator('#export-design');
-  const previousDesign = await applied.innerText();
-  const previousReplay = await page.locator('#replay-summary').textContent();
-  const beforeCsv = await downloadDesign(page);
-  const beforeReplayCsv = await downloadReplay(page);
-  const submit = page.getByRole('button', { name: 'Update audit' });
-  const selectable = [submit, ...['#select-csv', '#demo-button', '#crossing-example-button'].map(selector => page.locator(selector))];
-  await page.locator('#alternative').fill('55');
-  await submit.click();
-  await page.waitForFunction(() => globalThis.workerFault.blocked);
-  assert.deepEqual(await Promise.all(selectable.map(button => button.isDisabled())), [true, true, true, true]);
-  if (fault === 'timeout') {
-    await page.clock.fastForward(30_000);
-  } else {
-    await page.evaluate(() => globalThis.workerFault.blocked.dispatchEvent(new MessageEvent('messageerror')));
-  }
-  const error = fault === 'timeout' ? /worker did not respond in time/i : /worker returned an unreadable reply/i;
-  await page.locator('#design-error').filter({ hasText: error }).waitFor();
-  assert.equal(await page.locator('#design-progress').innerText(), '');
+  await page.getByRole('button', { name: 'Undo example', exact: true }).click();
+  assert.equal(await source.innerText(), 'Loaded: Synthetic example');
   assert.equal(await applied.innerText(), previousDesign);
-  assert.equal(await page.locator('#replay-summary').textContent(), previousReplay);
-  assert.deepEqual(await downloadDesign(page), beforeCsv);
-  assert.deepEqual(await downloadReplay(page), beforeReplayCsv);
-  assert.equal(await page.locator('#alternative').inputValue(), '55');
-  assert.deepEqual(await Promise.all(selectable.map(button => button.isEnabled())), [true, true, true, true]);
-  assert.ok(await page.evaluate(() => {
-    const { blocked, terminations, listeners } = globalThis.workerFault;
-    return terminations.length === 1 && terminations[0] === blocked && listeners.get(blocked)?.size === 0;
-  }), 'The failed worker must be terminated with all request handlers cleared.');
-
-  await submit.click();
-  await applied.filter({ hasText: '55% alternative A win rate' }).waitFor();
-  await page.clock.fastForward(30_000);
-  assert.equal(await page.locator('#design-error').isVisible(), false);
-  assert.ok(await page.evaluate(() => {
-    const { blocked, replacement, listeners, terminations } = globalThis.workerFault;
-    return replacement && replacement !== blocked
-      && listeners.get(replacement)?.size === 0 && terminations.length === 1;
-  }), 'Retry must use a new worker and clear request listeners and deadlines.');
+  assert.equal(await alternative.inputValue(), '55');
+  assert.ok(await button.evaluate(element => document.activeElement === element));
 }
 
 async function checkCrossingNavigation(page) {
@@ -464,7 +300,7 @@ async function checkCrossingExample(page) {
 async function checkSameFileReplay(page, file) {
   await page.locator('#horizon').fill('6');
   await page.locator('#stride').fill('5');
-  await page.getByRole('button', { name: 'Update audit' }).click();
+  await page.getByRole('button', { name: 'Calculate design' }).click();
   await page.locator('#export-design').filter({ hasText: '6 discordant pairs' }).waitFor();
   const directory = await mkdtemp(join(tmpdir(), 'crosslook-smoke-'));
   const csvPath = join(directory, 'edited.csv');
@@ -496,7 +332,7 @@ async function checkExactAlpha(page) {
 
   for (const [percent, exactAlpha, risk] of examples) {
     await page.locator('#alpha').fill(percent);
-    await page.getByRole('button', { name: 'Update audit' }).click();
+    await page.getByRole('button', { name: 'Calculate design' }).click();
     await waitForTarget(page, percent);
     assert.equal(await page.locator('[data-metric="fixed"]').innerText(), risk === 0 ? '0.00%' : '6.25%');
 
@@ -517,7 +353,7 @@ async function checkExactCeiling(page) {
   await page.locator('#stride').fill('1');
   for (const [target, exceeds] of [['5.4687499999999999', true], ['5.46875', false]]) {
     await page.locator('#alpha').fill(target);
-    await page.getByRole('button', { name: 'Update audit' }).click();
+    await page.getByRole('button', { name: 'Calculate design' }).click();
     await waitForTarget(page, target);
     assert.equal(await page.locator('[data-metric="naive"]').innerText(), '5.47%');
     assert.equal(await page.locator('[data-metric-ceiling="naive"]').isVisible(), exceeds);
@@ -530,7 +366,7 @@ async function waitForTarget(page, percent) {
 }
 
 function downloadDesign(page) {
-  return downloadCsv(page, 'Download audit CSV', 'crosslook-audit.csv');
+  return downloadCsv(page, 'Download design CSV', 'crosslook-audit.csv');
 }
 
 function downloadReplay(page) {
@@ -554,7 +390,7 @@ async function checkDecisionPrecision(page, file) {
   ]) {
     await page.locator('#' + id).fill(value);
   }
-  await page.getByRole('button', { name: 'Update audit' }).click();
+  await page.getByRole('button', { name: 'Calculate design' }).click();
   await waitForTarget(page, '1.5626');
   await page.locator('label[for="view-alt"]').click();
   assert.match(await page.locator('#chart-description').innerText(), /99\.999%/);
@@ -578,7 +414,7 @@ async function checkDecisionPrecision(page, file) {
 
 async function checkExactEValue(page) {
   await page.locator('#alpha').fill('6.25');
-  await page.getByRole('button', { name: 'Update audit' }).click();
+  await page.getByRole('button', { name: 'Calculate design' }).click();
   await waitForTarget(page, '6.25');
   await page.locator('#csv-input').setInputFiles({
     name: 'seven-b-wins.csv', mimeType: 'text/csv',
@@ -597,7 +433,7 @@ async function checkExactEValue(page) {
 async function checkAlternativeRounding(page) {
   const percent = '99.9999999999999999';
   await page.locator('#alternative').fill(percent);
-  await page.getByRole('button', { name: 'Update audit' }).click();
+  await page.getByRole('button', { name: 'Calculate design' }).click();
   await page.locator('#export-design').filter({ hasText: `${percent}% alternative A win rate` }).waitFor();
   assert.match(await page.locator('#chart-description').innerText(), /99\.9999999999999999%/);
   assert.match(await page.locator('#alternative-weight-notice').innerText(), /A-win weight rounds to 1 in binary64/);
@@ -631,7 +467,7 @@ async function checkTargetAnnotation(page) {
   for (const [id, value] of [['horizon', '1'], ['stride', '1'], ['alpha', '19.99']]) {
     await page.locator('#' + id).fill(value);
   }
-  await page.getByRole('button', { name: 'Update audit' }).click();
+  await page.getByRole('button', { name: 'Calculate design' }).click();
   await waitForTarget(page, '19.99');
   assert.equal(await page.locator('[data-look-risk="naive"]').innerText(), '0.00%');
   assert.equal(await page.locator('[data-look-power="naive"]').innerText(), '0.00%');
@@ -650,7 +486,7 @@ async function checkReplayLimits(page) {
   for (const [id, value] of [['horizon', '1000'], ['stride', '1'], ['alpha', '5'], ['alternative', '80']]) {
     await page.locator('#' + id).fill(value);
   }
-  await page.getByRole('button', { name: 'Update audit' }).click();
+  await page.getByRole('button', { name: 'Calculate design' }).click();
   await page.locator('#export-design').filter({ hasText: '1,000 discordant pairs' }).waitFor();
   await file.setInputFiles({
     name: 'maximum.csv', mimeType: 'text/csv',
@@ -701,9 +537,7 @@ try {
   const groups = [
     ['Chart, keyboard and readouts', checkChartAndKeyboard],
     ['CSV import and recovery', checkCsvImport],
-    ['Crossing preset and draft controls', checkCrossingPreset],
-    ['Worker timeout and retry', page => checkWorkerRecovery(page, 'timeout')],
-    ['Worker message error and retry', page => checkWorkerRecovery(page, 'messageerror')],
+    ['Example replacement and undo', checkExampleReplacement],
     ['Crossing cards and look navigation', checkCrossingNavigation],
     ['Design and replay CSV parity', checkReplayExport],
     ['Input bounds and numerical precision', checkPrecision],

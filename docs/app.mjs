@@ -20,14 +20,15 @@ const designFields = [...designForm.querySelectorAll('input')];
 const slider = byId('look-slider');
 const chartJump = byId('chart-jump');
 const replayJump = byId('replay-jump');
-const undoButton = byId('undo-preset');
+const exampleButton = byId('crossing-example-button');
+const undoButton = byId('undo-example');
 const chart = byId('risk-chart');
 const fileInput = byId('csv-input');
 const legendRows = byId('chart-legend-rows');
 const legendCells = {};
 const analysisButtons = [
   designForm.querySelector('button[type="submit"]'), byId('select-csv'),
-  byId('demo-button'), byId('crossing-example-button'), byId('restore-synthetic-button'), undoButton,
+  exampleButton, undoButton,
 ];
 
 const initialAudit = audit(DEFAULT_CONFIG);
@@ -175,7 +176,7 @@ function describeDesign() {
   const unit = result.looks.length === 1 ? 'look' : 'looks';
   const summary = byId('design-summary');
   const message = edited
-    ? 'Edits pending. Select Update audit to apply them to the chart, replay and CSV.'
+    ? 'Edits pending. Select Calculate design to apply them to the chart, replay and CSV.'
     : `${count} scheduled ${unit} through ${number.format(result.config.horizon)} discordant pairs.`;
   if (summary.textContent !== message) summary.textContent = message;
 }
@@ -403,15 +404,15 @@ function requestAnalysis(config, csv) {
   });
 }
 
-function setAnalysisPending(scope, pending, nextSource) {
+function setAnalysisPending(scope, pending) {
   analysisPending = pending;
   for (const button of analysisButtons) button.disabled = pending;
-  if (scope === 'preset') {
+  if (scope === 'example') {
     for (const field of designFields) field.disabled = pending;
   }
-  const status = byId(scope === 'preset' ? 'replay-progress' : `${scope}-progress`);
-  const message = scope === 'preset' ? `Loading ${nextSource.toLowerCase()}…`
-    : scope === 'design' ? 'Calculating audit…' : 'Calculating replay…';
+  const status = byId(scope === 'design' ? 'design-progress' : 'replay-progress');
+  const message = scope === 'example' ? 'Loading crossing example…'
+    : scope === 'design' ? 'Calculating design…' : 'Calculating replay…';
   status.textContent = pending ? message : '';
 }
 
@@ -428,13 +429,13 @@ async function readCrossingCsv() {
   }
 }
 
-async function updateAnalysis(scope, config, input, nextSource, presetButtonId) {
+async function updateAnalysis(scope, config, input, nextSource) {
   if (analysisPending) return;
-  const preset = scope === 'preset';
-  const errorId = preset ? 'replay-error' : `${scope}-error`;
-  if (preset) readDraft();
+  const example = scope === 'example';
+  const errorId = scope === 'design' ? 'design-error' : 'replay-error';
+  if (example) readDraft();
   showError(errorId, null);
-  setAnalysisPending(scope, true, nextSource);
+  setAnalysisPending(scope, true);
   try {
     const auditUpdated = await analysis.apply(scope, nextSource, async () => {
       if (input instanceof File && input.size > MAX_CSV_BYTES) {
@@ -445,9 +446,9 @@ async function updateAnalysis(scope, config, input, nextSource, presetButtonId) 
       else if (input instanceof File) csv = await input.text();
       const result = await requestAnalysis(config, csv);
       return { ...result, csv };
-    }, presetButtonId);
+    });
     undoButton.hidden = !analysis.canUndo;
-    if (preset) {
+    if (example) {
       renderDesignError();
       syncForm();
     }
@@ -457,7 +458,7 @@ async function updateAnalysis(scope, config, input, nextSource, presetButtonId) 
     if (scope === 'design') showDesignError(error);
     else showError(errorId, error);
   } finally {
-    setAnalysisPending(scope, false, nextSource);
+    setAnalysisPending(scope, false);
   }
 }
 
@@ -467,21 +468,14 @@ function readFile() {
   if (file) updateAnalysis('replay', null, file, file.name);
 }
 
-function loadDemo() {
-  updateAnalysis('replay', null, null, 'Synthetic example');
+function loadCrossingExample() {
+  updateAnalysis('example', CROSSING_DESIGN, readCrossingCsv, 'Crossing example');
 }
 
-function loadCrossingExample(event) {
-  updateAnalysis('preset', CROSSING_DESIGN, readCrossingCsv, 'Crossing example', event.currentTarget.id);
-}
-
-function restoreSyntheticExample(event) {
-  updateAnalysis('preset', DEFAULT_CONFIG, null, 'Synthetic example', event.currentTarget.id);
-}
-
-function undoPreset() {
+function undoExample() {
   if (analysisPending || !analysis.canUndo) return;
-  byId(analysis.undoPreset()).focus();
+  analysis.undoExample();
+  exampleButton.focus();
   undoButton.hidden = true;
   showError('replay-error', null);
   syncForm();
@@ -546,10 +540,8 @@ chart.addEventListener('pointermove', (event) => {
 new ResizeObserver(drawChart).observe(chart);
 byId('select-csv').addEventListener('click', () => fileInput.click());
 fileInput.addEventListener('change', readFile);
-byId('demo-button').addEventListener('click', loadDemo);
-byId('crossing-example-button').addEventListener('click', loadCrossingExample);
-byId('restore-synthetic-button').addEventListener('click', restoreSyntheticExample);
-undoButton.addEventListener('click', undoPreset);
+exampleButton.addEventListener('click', loadCrossingExample);
+undoButton.addEventListener('click', undoExample);
 byId('export-button').addEventListener('click', () => downloadCsv(auditCsv(analysis.current.audit), 'crosslook-audit.csv'));
 byId('replay-export-button').addEventListener('click', () => {
   const { audit, replay } = analysis.current;

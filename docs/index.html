@@ -149,7 +149,7 @@
             <input id="alternative" name="alternative" type="text" required inputmode="decimal" value="60" aria-describedby="alternative-range">
             <span aria-hidden="true">%</span>
           </div>
-          <button class="button primary" type="submit">Update audit</button>
+          <button class="button primary" type="submit">Calculate design</button>
           <p class="design-note">Choose these settings before viewing outcomes.</p>
           <p id="design-progress" class="analysis-progress" role="status"></p>
           <p id="design-error" class="error" role="alert" hidden></p>
@@ -167,10 +167,9 @@
         <div class="preset-controls">
           <div class="replay-actions">
             <button id="crossing-example-button" class="button secondary" type="button" aria-describedby="preset-help">Load crossing example</button>
-            <button id="restore-synthetic-button" class="button secondary" type="button" aria-describedby="preset-help">Restore synthetic plan and replay</button>
-            <button id="undo-preset" class="button secondary" type="button" aria-describedby="undo-help" hidden>Undo example replacement</button>
+            <button id="undo-example" class="button secondary" type="button" aria-describedby="undo-help" hidden>Undo example</button>
           </div>
-          <p id="preset-help">Loading the crossing example or restoring the synthetic plan replaces the plan and replay.</p>
+          <p id="preset-help">This replaces the current plan, pending edits and replay.</p>
           <p id="undo-help" class="sr-only">Restores the previous applied plan, replay and pending edits.</p>
         </div>
       </div>
@@ -184,9 +183,7 @@
           </div>
           <div class="replay-actions">
             <button id="select-csv" class="button secondary" type="button" aria-describedby="csv-help">Choose CSV file</button>
-            <button id="demo-button" class="button secondary" type="button" aria-describedby="demo-help">Load synthetic example</button>
           </div>
-          <p id="demo-help" class="sr-only">Replays the synthetic pairs using the applied plan.</p>
           <input id="csv-input" type="file" accept=".csv,text/csv" hidden>
         </div>
         <p id="replay-progress" class="analysis-progress" role="status"></p>
@@ -236,11 +233,11 @@
         <a class="text-link" href="./method.html">Calculation details</a>
       </div>
       <aside class="export-card" id="export">
-        <h2>Take the audit with you</h2>
-        <p>The audit CSV contains design results for all four rules. The replay CSV includes the applied schedule, observed statistics and data-pair indices.</p>
+        <h2>Export results</h2>
+        <p>The design CSV contains results for all four rules. The replay CSV includes the applied schedule, observed statistics and data-pair indices.</p>
         <p id="export-design" class="export-design"></p>
         <div class="export-actions">
-          <button id="export-button" class="button secondary" type="button">Download audit CSV</button>
+          <button id="export-button" class="button secondary" type="button">Download design CSV</button>
           <button id="replay-export-button" class="button secondary" type="button">Download replay CSV</button>
         </div>
       </aside>

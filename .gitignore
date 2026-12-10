@@ -1,5 +1,4 @@
 .DS_Store
-.gsdesign/
 node_modules/
 coverage/
 dist/

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Statistical methods and assumptions for the Crosslook paired binary audit.">
+  <meta name="description" content="Statistical methods and assumptions for Crosslook's paired binary designs.">
   <title>Crosslook | Calculation details</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="./styles.css">
@@ -16,7 +16,7 @@
         <span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>
         Crosslook
       </a>
-      <nav aria-label="Main navigation"><a href="./">Back to the audit</a></nav>
+      <nav aria-label="Main navigation"><a href="./">Back to the calculator</a></nav>
     </div>
   </header>
   <main class="shell" id="method" tabindex="-1">
@@ -30,7 +30,7 @@
     <section class="section method-text" aria-labelledby="model">
       <h2 id="model">The experiment clock</h2>
       <p>Each pair contains one binary outcome from A and one from B. When they differ, the system with outcome 1 wins. Let <var>n</var> be the number of discordances and <var>k</var> the number won by A. Concordances advance the row count without changing <var>n</var> or <var>k</var>. A stride of <var>d</var> looks at multiples of <var>d</var>, with a mandatory final look at the horizon <var>H</var>.</p>
-      <p>Under the null, a discordance is equally likely to favor A or B conditional on the past. When considering pair-level stopping, this fairness must also hold given that the current pair is discordant. For alternative power, signs are independent with the same A-win probability <var>q</var> among discordances. The model starts with a prespecified ordering of pairs and treats the horizon as a count of discordances. It gives no forecast for how many total pairs are needed to reach <var>H</var>.</p>
+      <p>Under the null, a discordance is equally likely to favor A or B conditional on the past. When considering pair-level stopping, this fairness must also hold given that the current pair is discordant. For alternative power, signs are independent with the same A-win probability <var>q</var> among discordances. The model starts with a prespecified ordering of pairs and treats the horizon as a count of discordances. Planning for a total-case budget also needs a model for how often the pairs disagree.</p>
     </section>
 
     <section class="section method-text" aria-labelledby="rules">
@@ -38,15 +38,20 @@
       <p><strong>Final look only.</strong> Reject at <var>H</var> if the two-sided exact McNemar p-value is at most &alpha;. At state (<var>n</var>, <var>k</var>), it is twice the fair binomial lower tail through <code>min(k, n - k)</code>, capped at 1. The test can fall short of the target rate because the counts are discrete.</p>
       <p><strong>Repeated peeking.</strong> Apply the same ordinary p-value cutoff at every scheduled look and stop at the first rejection. Each p-value uses a fixed-look threshold. The overall error probability can exceed &alpha;.</p>
       <p><strong>Alpha spending.</strong> At look <var>n</var>, cap cumulative null rejection probability at <code>alpha * n / H</code>. Add symmetric pairs of tail states starting from the most extreme and stop before the next shell would exceed the budget. Charge only paths that reach the shell without past rejection. Unused budget stays available at later looks. The design spends at most &alpha; on its stated schedule and uses deterministic, nonrandomized cutoffs.</p>
-      <p><strong>Anytime-valid.</strong> Mix the likelihood ratio for Bernoulli alternative <var>q</var> uniformly over the interval [0, 1]. The integral gives an e-value of <code>2^n / ((n + 1) * choose(n, k))</code>, where <code>choose(n, k)</code> is the binomial coefficient. Its path starts at 1 and is a nonnegative martingale under conditional sign fairness. Ville's inequality bounds the chance of ever reaching <code>1 / alpha</code> by &alpha;. The audit reports crossings only on its selected looks so all sequential rules share the same schedule.</p>
+      <p><strong>Anytime-valid.</strong> Mix the likelihood ratio for Bernoulli alternative <var>q</var> uniformly over the interval [0, 1]. The integral gives an e-value of <code>2^n / ((n + 1) * choose(n, k))</code>, where <code>choose(n, k)</code> is the binomial coefficient. Its path starts at 1 and is a nonnegative martingale under conditional sign fairness. Ville's inequality bounds the chance of ever reaching <code>1 / alpha</code> by &alpha;. The calculator reports crossings only on the scheduled looks so all sequential rules share the same schedule.</p>
     </section>
 
     <section class="section method-text" aria-labelledby="calculator">
       <h2 id="calculator">Counting the first crossing</h2>
       <p>Begin with all mass at (0, 0). For each discordance, move surviving mass from (<var>n</var>, <var>k</var>) to (<var>n</var> + 1, <var>k</var> + 1) with probability <var>q</var> and to (<var>n</var> + 1, <var>k</var>) with probability 1 &minus; <var>q</var>. At a scheduled look, remove the mass in rejecting states. The mass removed at that look is its first-crossing probability. Summing the disjoint first-crossing probabilities gives cumulative rejection probability. The upper boundary favors A and the lower boundary favors B. The browser shows both directional contributions to two-sided power. The sum of the displayed components can differ slightly from the displayed total due to rounding.</p>
-      <p>For the fair-coin null, the engine counts paths with arbitrary-precision integers and compares rejection cutoffs using integer arithmetic, including ties. The CLI and browser use the submitted decimal alpha as a rational. For example, <code>0.062499999999999999</code> is below <code>0.0625</code> even when both would round to the same binary64 value. The audit CSV retains the alpha decimal. Alpha supports up to 128 significant digits and decimal exponents with magnitude up to 1,000. JavaScript callers can pass a decimal string or a number. A numeric argument uses its shortest decimal representation. Reported null probabilities are rounded to binary64 for display and export. Alternative probabilities use the same finite-state propagation with binary64 weights. The input <var>q</var> and its exact decimal complement <code>1 - q</code> are converted separately. For example, <code>0.999999999999999999</code> gives a binary64 A-win weight of 1 and a B-win weight of approximately <code>1e-18</code>. The browser and CLI flag endpoint rounding of an interior input. An extremely small weight can underflow to zero, as can a product of positive weights. The audit performs O(<var>H</var><sup>2</sup>) state updates with O(<var>H</var>) working state slots, plus the returned rows. A path count at discordance <var>n</var> can use up to <var>n</var> + 1 bits, so the cost of integer operations and storage per slot grows with the horizon. It uses zero simulations.</p>
-      <p>The ceiling check compares the cumulative null path count with the decimal target before converting the attained risk to a binary64 probability. Equality qualifies. The browser flags rules above the target at the selected look and at the applied horizon. Observed replay e-values come directly from the ratio in the anytime-valid rule.</p>
-      <p>If both crossing and survival have positive probability, the browser and terminal can label a value near one as <code>&gt;99.99%</code> even when the binary64 result is 1. A small positive probability can be labeled <code>&lt;0.01%</code> even if binary64 rounds it to zero. At <var>H</var> = 1,000 with stride 1, <var>q</var> = 0.8 and a 5% target, an alternating A/B path has positive probability and survives every rule.</p>
+      <p>Null cutoff and false-positive ceiling checks include equality. The browser flags rules above the target at the selected look and at the horizon. Replay e-values use the ratio in the anytime-valid rule.</p>
+      <details id="numeric-precision">
+        <summary>Numerical precision and limits</summary>
+        <p>The engine counts fair-coin null paths with arbitrary-precision integers. It uses the submitted decimal alpha as a rational for cutoff and ceiling comparisons. For example, <code>0.062499999999999999</code> is below <code>0.0625</code> even when both round to the same binary64 value. Alpha supports up to 128 significant digits and decimal exponents with magnitude up to 1,000. A numeric JavaScript argument uses its shortest decimal representation.</p>
+        <p>Displayed and exported null probabilities are rounded to binary64. For alternative probabilities, the engine separately converts <var>q</var> and its exact decimal complement <code>1 - q</code> to binary64 before propagating the alternative mass. For example, <code>0.999999999999999999</code> gives an A-win weight of 1 and a B-win weight of about <code>1e-18</code>. The browser and CLI flag weights of interior inputs that round to 1 or underflow to 0. Pass <code>--details</code> for the CLI's numerical warning. A product of positive weights can also underflow.</p>
+        <p>CSV probability cells can round to 0 or 1. The cumulative endpoint columns distinguish these cases from exact impossibility or certainty. A positive crossing probability near zero can display as <code>&lt;0.01%</code>. A value near one with positive survival probability can display as <code>&gt;99.99%</code>.</p>
+        <p>The paired design uses O(<var>H</var><sup>2</sup>) state updates and O(<var>H</var>) working state slots, plus the returned rows. A path count at discordance <var>n</var> can use up to <var>n</var> + 1 bits. The calculation enumerates states without simulation.</p>
+      </details>
     </section>
 
     <section class="section method-text" aria-labelledby="planning">
@@ -55,7 +60,7 @@
       <p>Suppose independent cases are discordant with probability 0.4, and the discordance indicators are independent of the sequence of discordant signs. By a cap of 20 total cases, the chance of getting the 10 discordances required for a final look is <code>P(Binomial(20, 0.4) &ge; 10) = 0.24466</code>. At a nominal 5% level the final rule rejects if A wins at most 1 or at least 9 of those 10 discordances. Under <code>q = 0.6</code>, this happens with probability 0.04804. Multiplying the two probabilities gives power of 0.01175 by the total-case cap.</p>
       <p>For multiple looks, let <var>d</var> be the pilot discordance rate and <var>L</var> the target paired lift, the difference in marginal A and B success probabilities. The modeled lift is <code>L = d * (2q - 1)</code>, so use <code>q = (1 + L/d) / 2</code> when <code>d &gt; 0</code> and <code>|L| &le; d</code>. A 40% discordance rate and an eight-point lift give <code>q = 0.60</code>.</p>
       <p>With a 250-case cap, use <code>D ~ Binomial(250, 0.4)</code> for the discordance count. This example assumes that discordance indicators are independent of the sequence of discordant signs. Multiply each exported <code>alt_first</code> by <code>P(D &ge; n)</code> at the row's scheduled discordance count <var>n</var>, then sum by rule. Without the case cap, expected discordances before rejection or horizon <var>H</var> are <code>sum(n * alt_first) + H * (1 - alt_cumulative at H)</code>.</p>
-      <p>Run <code>node scripts/plan-example.mjs</code> from the repository root for the comparison with a 100-discordance horizon. Filter by attained false-positive risk through the horizon first. Three rules meet the 5% ceiling.</p>
+      <p>Run <code>node scripts/demo.mjs plan --pilot-discordance 0.4 --paired-lift 0.08 --case-cap 250</code> from the repository root for the comparison with a 100-discordance horizon. Filter by attained false-positive risk through the horizon first. Three rules meet the 5% ceiling.</p>
       <ul>
         <li>Final look only has 3.52% null risk and 46.21% horizon power. Expect 100.00 discordances without the case cap and 24.21% power by 250 cases.</li>
         <li>Alpha spending has 4.92% null risk and 42.88% horizon power. Expect 83.01 discordances without the case cap and 41.18% power by 250 cases.</li>
@@ -65,21 +70,29 @@
     </section>
 
     <section class="section method-text" aria-labelledby="audit-csv">
-      <h2 id="audit-csv">Audit CSV columns</h2>
-      <p>The CSV has one row per scheduled look and policy. Policy IDs <code>fixed</code>, <code>naive</code>, <code>spending</code>, and <code>anytime</code> identify the four rules above. Horizon and stride are counts of discordances. The <code>discordances</code> column gives the cumulative count at the scheduled look. Alpha, the alternative A-win rate, and the reported probabilities are fractions between 0 and 1. Alpha and the alternative use canonical plain decimals. Import those columns as text in a spreadsheet to retain their digits.</p>
-      <p>The cutoff columns are inclusive counts of A wins among discordances. Both are blank at a look that has no rejection boundary. The first-rejection columns give the probability of a first crossing at the row's look. The cumulative columns give the probability of any crossing by that look. Both quantities are measured over all paths from the start of the design.</p>
-      <p>The suffix <code>_a</code> marks alternative first crossings at the upper boundary and <code>_b</code> marks those at the lower boundary. The four cumulative endpoint flags classify their respective probabilities as <code>zero</code>, <code>interior</code> or <code>one</code>. Numeric cells preserve the binary64 values, which can underflow to zero or round up to one. The <code>fits_ceiling</code> flag reports the exact comparison of cumulative null risk with the configured alpha.</p>
-      <p>The optional replay CSV keeps the design settings, policy, discordance count, and cutoffs and adds <code>look_reached</code>. Its observed fields give the data-pair index, A wins, ordinary fixed-look p-value, and e-value. <code>first_crossing</code> marks the first rejection for each policy. The observed fields and first-crossing indicator are blank at unreached looks.</p>
+      <h2 id="audit-csv">CSV columns</h2>
+      <p>The design CSV has 21 columns and one row per rule and scheduled look. Probabilities are fractions, so <code>0.05</code> means 5%.</p>
+      <ul>
+        <li><code>horizon</code>, <code>stride</code>, and <code>discordances</code> count discordant pairs. <code>discordances</code> gives the cumulative count at the scheduled look.</li>
+        <li><code>alpha</code> and <code>alternative</code> are the false-positive target and A-win probability among discordances. Import these columns as text in a spreadsheet to preserve their decimal digits.</li>
+        <li><code>policy</code> is <code>fixed</code> for final look only, <code>naive</code> for repeated peeking, <code>spending</code> for linear alpha spending, or <code>anytime</code> for the e-process.</li>
+        <li><code>lower_a_wins</code> and <code>upper_a_wins</code> give inclusive cutoffs for A wins among discordances. A surviving path crosses at or below the lower cutoff or at or above the upper cutoff. Both cells are blank at a look without a boundary.</li>
+        <li><code>null_first</code> and <code>alt_first</code> give first-crossing probabilities at this look. <code>null_cumulative</code> and <code>alt_cumulative</code> give the chance of crossing at least once through this look. All are measured from the start of the design.</li>
+        <li><code>alt_first_a</code>, <code>alt_first_b</code>, <code>alt_cumulative_a</code>, and <code>alt_cumulative_b</code> split the alternative probabilities by the direction of the first crossing. A denotes the upper boundary and B the lower.</li>
+        <li><code>null_endpoint</code>, <code>alt_endpoint</code>, <code>alt_endpoint_a</code>, and <code>alt_endpoint_b</code> classify the cumulative probabilities as <code>zero</code>, <code>interior</code>, or <code>one</code>.</li>
+        <li><code>fits_ceiling</code> is true when cumulative null risk through this look is at most the configured alpha.</li>
+      </ul>
+      <p>The replay CSV keeps the design settings, rule, discordance count, and cutoffs. <code>look_reached</code> records whether the replay reached the look. <code>data_pair_index</code>, <code>a_wins</code>, <code>fixed_look_p_value</code>, and <code>e_value</code> describe the observed outcomes. <code>first_crossing</code> marks the first rejection for each rule. The observed fields and first-crossing indicator are blank at unreached looks.</p>
     </section>
 
     <section class="section method-text" aria-labelledby="scope">
       <h2 id="scope">Scope and references</h2>
       <p>Use the same case, person, or appropriately matched experimental unit for both outcomes. Independent-arm experiments, clustered units with dependent signs, nonbinary outcomes, and multiple endpoints require their own designs. The tool does not adjust for changing the design after viewing results. The e-process is symmetric, and the chosen power-scenario rate does not tune its mixture.</p>
-      <p>The bundled replays are intentionally constructed examples. The applied horizon defines the replay window. A rule's first rejection is the stop it would have made, and subsequent looks in the window are retrospective for that rule. To audit your own sequence, supply a two-column CSV with header <code>a,b</code> and outcomes 0 or 1. The one-based data-pair index counts outcome rows after the header and skips blank lines. The tab reads the file locally and holds the data in memory until it closes. The initial default calculation runs on the main thread. A worker calculates design changes and reuses the applied design when replaying a file.</p>
+      <p>The bundled replays are synthetic. The applied horizon defines the replay window. A rule's first rejection is the stop it would have made, and subsequent looks in the window are retrospective for that rule. To replay your own sequence, supply a two-column CSV with header <code>a,b</code> and outcomes 0 or 1. The one-based data-pair index counts outcome rows after the header and skips blank lines. The browser reads the file locally and holds the data in memory until the tab closes.</p>
       <p><a href="https://doi.org/10.1186/1471-2288-13-91">Fagerland, Lydersen and Laake (2013), exact conditional McNemar test and a worked example</a></p>
       <p><a href="https://arxiv.org/abs/2210.01948">Ramdas, Gr&uuml;nwald, Vovk and Shafer (2023), e-processes and Ville's inequality</a></p>
       <p><a href="https://github.com/keaven/gsDesign/blob/v3.11.0/man/gsBinomialExact.Rd">gsDesign 3.11.0, exact binomial group-sequential operating characteristics</a></p>
-      <p><a href="./">Return to the audit</a></p>
+      <p><a href="./">Back to the calculator</a></p>
     </section>
   </main>
 </body>

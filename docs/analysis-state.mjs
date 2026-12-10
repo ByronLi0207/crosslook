@@ -35,7 +35,7 @@ export function parseDesignDraft(draft) {
 }
 
 export class AnalysisState {
-  #undo;
+  #beforeExample;
 
   constructor(audit, replay) {
     this.current = {
@@ -46,30 +46,27 @@ export class AnalysisState {
   }
 
   get canUndo() {
-    return this.#undo !== undefined;
+    return this.#beforeExample !== undefined;
   }
 
-  async apply(scope, source, load, presetButtonId) {
+  async apply(scope, source, load) {
     const { audit, observed, csv } = await load();
     const previous = this.current;
-    const preset = scope === 'preset';
-    const next = {
+    const example = scope === 'example';
+    this.current = {
       audit: audit ?? previous.audit, replay: observed, csv, source,
       selectedIndex: audit ? audit.looks.length - 1 : previous.selectedIndex,
       pageIndex: 0,
-      draft: preset ? draftForConfig(audit.config) : previous.draft,
-      designError: preset ? null : previous.designError,
+      draft: example ? draftForConfig(audit.config) : previous.draft,
+      designError: example ? null : previous.designError,
     };
-    this.#undo = preset ? { previous, presetButtonId } : undefined;
-    this.current = next;
+    this.#beforeExample = example ? previous : undefined;
     return Boolean(audit);
   }
 
-  undoPreset() {
-    if (!this.#undo) return;
-    const { previous, presetButtonId } = this.#undo;
-    this.current = previous;
-    this.#undo = undefined;
-    return presetButtonId;
+  undoExample() {
+    if (!this.canUndo) return;
+    this.current = this.#beforeExample;
+    this.#beforeExample = undefined;
   }
 }

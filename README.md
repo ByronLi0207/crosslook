@@ -1,70 +1,99 @@
 # crosslook
 
-Shows what repeated looks do to a paired binary experiment. For a planned number of discordant pairs it computes the false-positive risk and the power of four monitoring rules, and it replays a recorded sequence of pairs to show where each rule would have stopped.
+Crosslook helps you compare two systems tested on the same cases. It shows how checking results early changes the chance of a false positive, and when each rule would have stopped on a recorded sequence.
 
-A paired binary experiment is one where two systems are scored on the same cases, or one unit gives two yes/no outcomes. Only discordant pairs, where the two disagree, carry information (this is McNemar's test). Testing after every new discordance and stopping at the first p ≤ 0.05 can raise the false-positive rate above 5%.
+## Plan with a case budget
 
-![The default design has a 22.73% false-positive risk when testing at each discordance through 100 discordances, and 3.52% with one final test.](assets/crosslook.png)
-
-| Rule | What it does |
-| --- | --- |
-| Repeated peeking | two-sided exact McNemar test at every scheduled look, stopping at the first p-value at or below the target |
-| Final look only | the same test, once, at the planned end |
-| Alpha spending | boundaries that spend the error budget linearly over the scheduled looks |
-| Anytime-valid | an e-process (a beta mixture of likelihood ratios) that rejects when it reaches 1/alpha |
-
-## Command line
-
-Needs Node.js 22 or newer. The CLI has no runtime dependencies.
+Use Node.js 22 or newer. There are no runtime dependencies, and `npx` fetches the command from GitHub. This example has 40% pilot disagreement, an eight-point accuracy gain, and a budget of 250 paired cases.
 
 ```sh
-npx github:ByronLi0207/crosslook --horizon 100 --stride 1 --alpha 0.05 --alternative 0.60
+npx github:ByronLi0207/crosslook plan --pilot-discordance 0.4 --paired-lift 0.08 --case-cap 250
 ```
 
 ```text
-Target 5.00%; 100 looks through 100 discordances.
+Chance of reaching 100 discordant pairs within 250 cases: 52.40%.
+Pilot disagreement 40.00%. Accuracy change for A minus B: 8.00 percentage points.
+The false-positive target is 5.00% across 100 scheduled looks through the horizon.
+Rule              False positive   Fits target   Power at horizon   Power by case cap
+Final look only            3.52%           Yes             46.21%              24.21%
+Repeated peeking          22.73%            No             66.96%              65.87%
+Alpha spending             4.92%           Yes             42.88%              41.18%
+Anytime-valid              2.76%           Yes             23.57%              22.69%
+Use --csv > design.csv to save the cutoffs for each look.
+```
+
+Of the rules within the 5% target, alpha spending has the highest power by 250 cases. Final-only testing has the highest power if all 100 discordant pairs are available. The plan assumes independent cases and a steady disagreement rate that is independent of which system wins each disagreement.
+
+Run `npx github:ByronLi0207/crosslook plan --help` for options. Add `--csv > design.csv` to export the [per-look cutoffs](docs/method.html#audit-csv) and `--details` to see expected discordances without the case cap.
+
+## Compare the monitoring rules
+
+```sh
+npx github:ByronLi0207/crosslook
+```
+
+```text
+Repeated peeking has a 22.73% false-positive risk. Testing once at the end has a 3.52% risk.
+Target 5.00% across 100 scheduled looks through 100 discordant pairs.
                   False positive   Power at q=0.60
 Final look only            3.52%           46.21%
 Repeated peeking          22.73%           66.96%
 Alpha spending             4.92%           42.88%
 Anytime-valid              2.76%           23.57%
-q is the A-win probability among discordances. Power includes rejection in either direction, and rules can have different attained false-positive rates.
-Synthetic replay: 120 input pairs, 100 discordant, 100 monitored, 100 scheduled looks reached.
-Full-file A/B wins: 50 A, 50 B. Monitored A/B wins: 50 A, 50 B.
-Final look only   No rejection at observed looks
-Repeated peeking  First rejects at discordance 6 (data pair 8)
-Alpha spending    No rejection at observed looks
-Anytime-valid     No rejection at observed looks
+q is the A-win probability among discordances. Power counts rejection in either direction.
+Use --csv > design.csv to save the cutoffs for each look.
 ```
 
-| Option | Meaning | Default |
-| --- | --- | --- |
-| `--horizon` | planned number of discordant pairs, up to 1000 | 100 |
-| `--stride` | discordant pairs between looks | 1 |
-| `--alpha` | false-positive target | 0.05 |
-| `--alternative` | probability that A wins a discordant pair, used for power | 0.60 |
-| `--pairs FILE` | replay a CSV of recorded pairs | a built-in example |
-| `--csv`, `--replay-csv` | write the design or the replay as CSV | |
+A pair is discordant when one system scores 1 and the other scores 0. Under no difference, each discordance is equally likely to favor A or B. Power assumes a fixed A-win probability among discordances.
 
-Use a UTF-8 pairs file with only the `a,b` columns in that order, up to 100,000 rows and 4 MiB. Header case and surrounding spaces are ignored. Keep one row per case in the order observed, with 1 for a correct or positive outcome and 0 otherwise.
+Set the discordance limit with `--horizon`, the spacing between looks with `--stride`, the false-positive target with `--alpha`, and the A-win probability with `--alternative`. Use fractions for probabilities. See [how the rules are calculated](docs/method.html#rules).
 
-## In the browser
+## Replay ordered cases
+
+The remaining examples read files from the repository. Clone it and run them from its root, starting with the [crossing example](docs/replay-pairs.csv).
 
 ```sh
 git clone https://github.com/ByronLi0207/crosslook.git
 cd crosslook
+npx github:ByronLi0207/crosslook --horizon 10 --stride 2 --pairs docs/replay-pairs.csv
+```
+
+```text
+Repeated peeking has a 4.30% false-positive risk. Testing once at the end has a 2.15% risk.
+Target 5.00% across 5 scheduled looks through 10 discordant pairs.
+                  False positive   Power at q=0.60
+Final look only            2.15%            4.80%
+Repeated peeking           4.30%            7.59%
+Alpha spending             2.34%            5.10%
+Anytime-valid              0.78%            1.75%
+q is the A-win probability among discordances. Power counts rejection in either direction.
+Use --csv > design.csv to save the cutoffs for each look.
+
+Local replay: 14 pairs, 12 discordant, 10 within the plan, 5 scheduled looks reached.
+Discordant wins in the file: 8 A, 4 B. Discordant wins within the plan: 6 A, 4 B.
+Final look only   No rejection at observed looks
+Repeated peeking  First rejects in favor of A at discordance 6 (data pair 7, 6 A wins and 0 B wins)
+Alpha spending    No rejection at observed looks
+Anytime-valid     No rejection at observed looks
+Choosing or changing the plan after seeing outcomes makes the replay exploratory.
+Use --replay-csv > replay.csv to save the observed looks and cutoffs.
+```
+
+Use a UTF-8 CSV with only the `a,b` columns in that order. Keep one row per case in observation order and score each outcome as 0 or 1. The limit is 100,000 rows and 4 MiB. A data-pair number starts at one and skips blank lines.
+
+Use `--example` for the built-in replay. `--replay-csv` exits with status 1 unless you select exactly one source with `--pairs FILE` or `--example`. Choose one CSV output per run.
+
+## In the browser
+
+```sh
 npm start
 ```
 
-Open the address it prints. If the default port is busy, run `PORT=0 npm start` to choose an available port. The page is static, so the `docs/` folder can also be served by any web server. It draws the risk curve, lets you inspect any look, loads a pairs CSV and exports the results.
+Open the printed address to inspect the risk curve, load a paired CSV, and export the design or replay. If the port is busy, run `PORT=0 npm start`. The `docs/` folder also works on a static web server. [Risk curve screenshot](assets/crosslook.png).
 
-## Unpaired A/B simulation
+## Simulate an unpaired A/B plan
 
-For a binary metric such as conversion, give the planned cumulative observations at each look in a UTF-8 CSV with columns `a_total,b_total`. Header case, surrounding spaces and extra columns are ignored. Keep each record on one line and quote counts with thousands separators.
-
-Both arms need positive counts at the first look. Repeat the previous count when an arm adds no observations. Counts cannot decrease, and at least one arm must advance at each look. Use files up to 4 MiB with at most 100 looks and 1,000,000 observations per arm.
-
-Run the [checkout traffic example](examples/checkout-traffic.csv) from the cloned repository root.
+Give the planned cumulative observations at each look in a UTF-8 CSV with columns `a_total,b_total`. Both arms need observations at the first look. Counts may stay level but at least one arm must advance at each look. Extra columns are ignored. Quote counts with thousands separators. Use up to 4 MiB, 100 looks, and 1,000,000 observations per arm. The [checkout traffic example](examples/checkout-traffic.csv) models conversion rising from 8% to 10%.
 
 ```sh
 npx github:ByronLi0207/crosslook unpaired examples/checkout-traffic.csv --baseline 0.08 --variant 0.10 --seed 42
@@ -81,35 +110,17 @@ Alpha spending    3.58% [3.33%, 3.85%]       70.38% [69.74%, 71.01%]
 Anytime-valid     1.33% [1.18%, 1.50%]       59.99% [59.31%, 60.67%]
 ```
 
-Set the rates and look schedule before seeing outcomes. The simulation assumes independent outcomes and stable arm rates. The z-based rules use a normal approximation. Linear Bonferroni spending allocates alpha by each look's share of new traffic. The [two-sided block e-process](https://doi.org/10.1016/j.jspi.2023.106116) can stop at completed looks. The intervals reflect Monte Carlo error.
+Set the rates and look schedule before collecting outcomes. The simulation assumes independent outcomes and stable arm rates. The z-based rules use a normal approximation. See the [two-sided block e-process](https://doi.org/10.1016/j.jspi.2023.106116).
 
-## Assumptions
+## Tests and reference
 
-- Under the null, each discordant pair is equally likely to favor A or B, whatever came before.
-- Power uses one fixed win probability for all discordant pairs.
-- The horizon counts discordant pairs. How many total cases that takes depends on how often the two systems agree; `scripts/plan-example.mjs` works through one such plan.
-- The rule, the horizon and the look schedule have to be chosen before the data are seen. A replay on data that have already been looked at is descriptive.
-
-## More
-
-- [docs/guide.md](docs/guide.md): walkthroughs, CSV formats and the planning example.
-- [docs/method.html](docs/method.html): how each rule is calculated.
-
-## Tests
-
-Run the Node tests from the cloned repository root. They compare the engine against a checked-in base R reference fixture.
-
-```sh
-npm test
-```
-
-For the optional browser tests with Google Chrome already installed:
+Run `npm test` to check the engine against a base R fixture and exhaustive short paths. To run the optional smoke test with Google Chrome already installed:
 
 ```sh
 npm ci
 CROSSLOOK_BROWSER_CHANNEL=chrome npm run test:browser
 ```
 
-MIT license.
+See the [guide](docs/guide.md) for walkthroughs and limits. [MIT license](LICENSE).
 
 Developed with AI coding assistants under the author's direction.

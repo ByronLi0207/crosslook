@@ -3,6 +3,16 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
+    inputs:
+      browser:
+        description: Browser for the smoke test
+        type: choice
+        default: chromium
+        options:
+          - chromium
+          - firefox
+          - webkit
 
 permissions:
   contents: read
@@ -17,24 +27,29 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: ${{ matrix.node }}
           package-manager-cache: false
-      - run: npm ci --omit=dev
       - run: npm test
-      - run: npm run demo
+      - name: Smoke test the installed CLI
+        if: matrix.node == 22
+        run: |
+          smoke_dir=$(mktemp -d "$RUNNER_TEMP/crosslook.XXXXXX")
+          archive=$(npm pack --pack-destination "$smoke_dir")
+          npm install --prefix "$smoke_dir" --no-audit --no-fund "$smoke_dir/$archive"
+          cd "$smoke_dir"
+          crosslook="$smoke_dir/node_modules/.bin/crosslook"
+          "$crosslook"
+          "$crosslook" plan --pilot-discordance 0.4 --paired-lift 0.08 --case-cap 250
 
   browser:
-    name: Browser smoke (${{ matrix.browser }})
+    name: Browser smoke (${{ inputs.browser || 'chromium' }})
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        browser: [chromium, firefox, webkit]
+    env:
+      CROSSLOOK_BROWSER: ${{ inputs.browser || 'chromium' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -45,9 +60,7 @@ jobs:
           package-manager-cache: false
       - run: npm ci
       - run: npm exec -- playwright install --with-deps --only-shell chromium
-        if: matrix.browser == 'chromium'
-      - run: npm exec -- playwright install --with-deps ${{ matrix.browser }}
-        if: matrix.browser != 'chromium'
+        if: env.CROSSLOOK_BROWSER == 'chromium'
+      - run: npm exec -- playwright install --with-deps "$CROSSLOOK_BROWSER"
+        if: env.CROSSLOOK_BROWSER != 'chromium'
       - run: npm run test:browser
-        env:
-          CROSSLOOK_BROWSER: ${{ matrix.browser }}

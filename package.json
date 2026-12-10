@@ -9,6 +9,7 @@
   },
   "files": [
     "scripts/demo.mjs",
+    "scripts/plan-example.mjs",
     "scripts/unpaired-binomial.mjs",
     "scripts/unpaired-csv.mjs",
     "scripts/unpaired-simulation.mjs",

@@ -7,6 +7,7 @@ import {
   noCrossingStatus, parseAlternativeDecimal, parsePairsCsv, parseWholeNumber, POLICY_LABELS,
   replay, replayCsv, scaleDecimal,
 } from '../docs/engine.mjs';
+import { runPlan } from './plan-example.mjs';
 import { parseTrafficCsv } from './unpaired-csv.mjs';
 import { simulateUnpaired } from './unpaired-simulation.mjs';
 
@@ -14,16 +15,19 @@ const MAX_CSV_BYTES = 4 * 1024 * 1024;
 const policyColumnWidth = Math.max(...Object.values(POLICY_LABELS).map(label => label.length)) + 2;
 const help = `Usage: crosslook [options]
 
-  --horizon <n>       Planned number of discordances (1-1000)
-  --stride <n>        Interval between scheduled looks (1-1000)
-  --alpha <decimal>   Exact decimal false-positive target (0 < alpha < 1)
+  --horizon <n>       Planned number of pairs where A and B differ (1-1000)
+  --stride <n>        Number of discordant pairs between looks (1-1000)
+  --alpha <decimal>   False-positive target (0 < alpha < 1)
   --alternative <q>   A-win probability among discordances (0 <= q <= 1)
   --pairs <file>      Replay a local a,b CSV (up to 100,000 pairs and 4 MiB)
-  --csv               Write the design results as CSV
-  --replay-csv        Write the replay results as CSV
+  --example           Replay the built-in example
+  --csv               Write the design and per-look cutoffs as CSV
+  --replay-csv        Write the replay as CSV. Requires --pairs or --example.
+  --details           Show numerical details of any rounding warning
   --help              Show these options
 
-Defaults: horizon 100, stride 1, alpha 0.05, alternative 0.60, synthetic pairs.
+Defaults: horizon 100, stride 1, alpha 0.05, alternative 0.60.
+Use crosslook plan --help to plan around a total case budget.
 Replay indices are one-based data-pair numbers. Blank CSV lines are skipped.
 Use crosslook unpaired --help for independent A/B experiments.
 `;
@@ -151,11 +155,15 @@ async function runUnpaired(args) {
   }
 }
 
-function printAudit(result) {
+function printDesign(result) {
   const { horizon, alpha, alternative } = result.config;
+  const { naive, fixed } = result.policies;
+  const peekingRisk = formatProbability(naive.nullRisk, naive.nullEndpoint);
+  const finalRisk = formatProbability(fixed.nullRisk, fixed.nullEndpoint);
+  console.log(`Repeated peeking has a ${peekingRisk} false-positive risk. Testing once at the end has a ${finalRisk} risk.`);
   const lookCount = result.looks.length;
   const lookLabel = lookCount === 1 ? 'look' : 'looks';
-  console.log(`Target ${percentLabel(alpha)}; ${lookCount} ${lookLabel} through ${horizon} discordances.`);
+  console.log(`Target ${percentLabel(alpha)} across ${lookCount} scheduled ${lookLabel} through ${horizon} discordant pairs.`);
   console.log(`${' '.repeat(policyColumnWidth)}False positive   Power at q=${decimalLabel(alternative)}`);
   for (const [key, label] of Object.entries(POLICY_LABELS)) {
     const { nullRisk, nullEndpoint, power, powerEndpoints } = result.policies[key];
@@ -163,24 +171,35 @@ function printAudit(result) {
     const powerLabel = formatProbability(power, powerEndpoints.total);
     console.log(label.padEnd(policyColumnWidth) + riskLabel.padStart(14) + powerLabel.padStart(17));
   }
-  console.log('q is the A-win probability among discordances. Power includes rejection in either direction, and rules can have different attained false-positive rates.');
+  console.log('q is the A-win probability among discordances. Power counts rejection in either direction.');
+  console.log('Use --csv > design.csv to save the cutoffs for each look.');
 }
 
 function printReplay(observed, horizon, synthetic) {
   const { aWins, bWins, discordant, firstCrossings, monitored, monitoredAWins, monitoredBWins, pairCount, rows } = observed;
   const source = synthetic ? 'Synthetic' : 'Local';
-  console.log(`${source} replay: ${pairCount} input pairs, ${discordant} discordant, ${monitored} monitored, ${rows.length} scheduled looks reached.`);
-  console.log(`Full-file A/B wins: ${aWins} A, ${bWins} B. Monitored A/B wins: ${monitoredAWins} A, ${monitoredBWins} B.`);
+  const lookLabel = rows.length === 1 ? 'scheduled look' : 'scheduled looks';
+  console.log(`${source} replay: ${pairCount} pairs, ${discordant} discordant, ${monitored} within the plan, ${rows.length} ${lookLabel} reached.`);
+  console.log(`Discordant wins in the file: ${aWins} A, ${bWins} B. Discordant wins within the plan: ${monitoredAWins} A, ${monitoredBWins} B.`);
   for (const [key, label] of Object.entries(POLICY_LABELS)) {
     const crossing = firstCrossings[key];
-    const status = crossing
-      ? `First rejects at discordance ${crossing.n} (data pair ${crossing.pairIndex})`
-      : noCrossingStatus(key, rows.length, monitored === horizon);
+    let status = noCrossingStatus(key, rows.length, monitored === horizon);
+    if (crossing) {
+      const otherWins = crossing.n - crossing.aWins;
+      const direction = crossing.aWins > otherWins ? 'A' : 'B';
+      status = `First rejects in favor of ${direction} at discordance ${crossing.n} (data pair ${crossing.pairIndex}, ${crossing.aWins} A wins and ${otherWins} B wins)`;
+    }
     console.log(`${label.padEnd(policyColumnWidth)}${status}`);
   }
+  if (!synthetic) console.log('Choosing or changing the plan after seeing outcomes makes the replay exploratory.');
+  console.log('Use --replay-csv > replay.csv to save the observed looks and cutoffs.');
 }
 
 async function main() {
+  if (process.argv[2] === 'plan') {
+    runPlan(process.argv.slice(3));
+    return;
+  }
   if (process.argv[2] === 'unpaired') {
     await runUnpaired(process.argv.slice(3));
     return;
@@ -192,8 +211,10 @@ async function main() {
       alpha: { type: 'string' },
       alternative: { type: 'string' },
       pairs: { type: 'string' },
+      example: { type: 'boolean' },
       csv: { type: 'boolean' },
       'replay-csv': { type: 'boolean' },
+      details: { type: 'boolean' },
       help: { type: 'boolean' },
     },
   });
@@ -205,6 +226,12 @@ async function main() {
   if (values.csv && values['replay-csv']) {
     throw new Error('Choose either --csv or --replay-csv.');
   }
+  if (values.example && values.pairs !== undefined) {
+    throw new Error('Choose either --pairs FILE or --example.');
+  }
+  if (values['replay-csv'] && !values.example && values.pairs === undefined) {
+    throw new Error('--replay-csv requires --pairs FILE or --example.');
+  }
 
   const config = {
     horizon: parseWholeNumber(values.horizon ?? DEFAULT_CONFIG.horizon, 'Horizon'),
@@ -215,24 +242,31 @@ async function main() {
   const result = audit(config);
   const input = values.pairs === undefined ? null : parsePairsCsv(await readCsv(values.pairs, 'paired'));
   const notice = alternativeWeightNotice(result.config.alternative);
-  if (notice) console.error(`Crosslook: ${notice}`);
+  if (notice) {
+    const message = values.details ? notice : 'The alternative is so close to 0 or 1 that a win probability rounds to an endpoint. Use --details for how this affects the calculation.';
+    console.error(`Crosslook: ${message}`);
+  }
   if (values.csv) {
     process.stdout.write(auditCsv(result));
     return;
   }
-  const observed = replay(input ?? demoPairs(), result);
+  const observed = input || values.example ? replay(input ?? demoPairs(), result) : null;
   if (values['replay-csv']) {
     process.stdout.write(replayCsv(result, observed));
     return;
   }
-  printAudit(result);
-  printReplay(observed, config.horizon, input === null);
+  printDesign(result);
+  if (observed) {
+    console.log();
+    printReplay(observed, config.horizon, values.example);
+  }
 }
 
 try {
   await main();
 } catch (error) {
-  const helpCommand = process.argv[2] === 'unpaired' ? 'crosslook unpaired --help' : '--help';
+  const command = process.argv[2];
+  const helpCommand = command === 'plan' || command === 'unpaired' ? `crosslook ${command} --help` : '--help';
   console.error(`Crosslook: ${error.message}\nUse ${helpCommand} for usage.`);
   process.exitCode = 1;
 }

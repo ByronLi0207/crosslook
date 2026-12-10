@@ -6,9 +6,20 @@ import { audit } from '../docs/engine.mjs';
 import * as planning from '../scripts/plan-example.mjs';
 
 function planCommand(...args) {
-  const script = fileURLToPath(new URL('../scripts/plan-example.mjs', import.meta.url));
-  return spawnSync(process.execPath, [script, ...args], { encoding: 'utf8' });
+  const script = fileURLToPath(new URL('../scripts/demo.mjs', import.meta.url));
+  return spawnSync(process.execPath, [script, 'plan', ...args], { encoding: 'utf8' });
 }
+
+test('the plan subcommand exports the design and inclusive cutoffs for qualifying rules', () => {
+  const result = planCommand('--csv', '--pilot-discordance', '0.4', '--paired-lift', '0.08', '--case-cap', '250');
+  assert.equal(result.status, 0, result.stderr);
+  const [header, ...rows] = result.stdout.trimEnd().split('\n');
+  assert.match(header, /^horizon,stride,alpha,alternative,policy,discordances,lower_a_wins,upper_a_wins,.*fits_ceiling$/);
+  const [fixed, peeking] = ['fixed', 'naive'].map(policy => rows.find(row => row.startsWith(`100,1,0.05,0.6,${policy},100,`)).split(','));
+  assert.deepEqual(fixed.slice(6, 8), ['39', '61']);
+  assert.equal(fixed.at(-1), 'true');
+  assert.equal(peeking.at(-1), 'false');
+});
 
 function close(actual, expected, label, tolerance = 1e-14) {
   assert.ok(Math.abs(actual - expected) <= tolerance, `${label}: ${actual} != ${expected}`);
@@ -104,41 +115,46 @@ test('the planning ceiling distinguishes equal and slightly lower decimal target
   }
 });
 
-test('the planning command labels uncapped expectations and displays all four comparisons', () => {
+test('the planning command leads with the budget comparison and can show uncapped expectations', () => {
   const result = planCommand();
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /discordance indicators are independent of the sequence of discordant signs/i);
-  assert.match(result.stdout, /Chance of reaching the horizon by the case cap: 52\.40%\./);
-  assert.match(result.stdout, /Expected discordances without case cap/);
+  assert.match(result.stdout, /^Chance of reaching 100 discordant pairs within 250 cases: 52\.40%\./);
+  assert.match(result.stdout, /--csv > design\.csv/);
+  assert.doesNotMatch(result.stdout, /Expected discordances without the case cap/);
   const table = result.stdout.split('\n')
-    .filter(line => line.startsWith('│'))
-    .map(line => line.split('│').slice(2, -1).map(cell => cell.trim().replace(/^'|'$/g, '')));
-  assert.deepEqual(table.slice(1), [
-    ['Final look only', '3.52%', 'Yes', '46.21%', '100.00', '24.21%'],
-    ['Repeated peeking', '22.73%', 'No', '66.96%', '60.86', '65.87%'],
-    ['Alpha spending', '4.92%', 'Yes', '42.88%', '83.01', '41.18%'],
-    ['Anytime-valid', '2.76%', 'Yes', '23.57%', '88.67', '22.69%'],
+    .filter(line => /^(Final look only|Repeated peeking|Alpha spending|Anytime-valid) /.test(line))
+    .map(line => line.split(/ {2,}/));
+  assert.deepEqual(table, [
+    ['Final look only', '3.52%', 'Yes', '46.21%', '24.21%'],
+    ['Repeated peeking', '22.73%', 'No', '66.96%', '65.87%'],
+    ['Alpha spending', '4.92%', 'Yes', '42.88%', '41.18%'],
+    ['Anytime-valid', '2.76%', 'Yes', '23.57%', '22.69%'],
   ]);
+  const details = planCommand('--details');
+  assert.equal(details.status, 0, details.stderr);
+  assert.match(details.stdout, /discordance indicators are independent of the sequence of discordant signs/i);
+  assert.match(details.stdout, /Expected discordances without the case cap:\nFinal look only: 100\.00/);
 });
 
 test('the planning command accepts alternate inputs and preserves the exact ceiling', () => {
   const result = planCommand('--pilot-discordance', '0.5', '--paired-lift', '0.2',
     '--case-cap', '20', '--horizon', '10', '--stride', '4', '--alpha', '0.04');
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /Pilot discordance 50\.00%, paired lift 20\.00%, q=0\.70\./);
-  assert.match(result.stdout, /Horizon 10, look stride 4, case cap 20, null-risk ceiling 4\.00%\./);
-  assert.match(result.stdout, /Chance of reaching the horizon by the case cap: 58\.81%\./);
+  assert.match(result.stdout, /Pilot disagreement 50\.00%\. Accuracy change for A minus B: 20\.00 percentage points\./);
+  assert.match(result.stdout, /false-positive target is 4\.00% across 3 scheduled looks/);
+  assert.match(result.stdout, /Chance of reaching 10 discordant pairs within 20 cases: 58\.81%\./);
 
   const lowerCeiling = planCommand('--horizon', '9', '--alpha', '0.054687499999999999');
   assert.equal(lowerCeiling.status, 0, lowerCeiling.stderr);
-  assert.match(lowerCeiling.stdout, /null-risk ceiling 5\.4687499999999999%\./);
-  assert.match(lowerCeiling.stdout, /'Repeated peeking'\s*│\s*'5\.47%'\s*│\s*'No'/);
+  assert.match(lowerCeiling.stdout, /false-positive target is 5\.4687499999999999%/);
+  assert.match(lowerCeiling.stdout, /Repeated peeking +5\.47% +No/);
 });
 
 test('the planning command validates the case cap and the implied discordant A-win rate', () => {
   const fractionalCap = planCommand('--case-cap', '2.5');
   assert.equal(fractionalCap.status, 1);
   assert.match(fractionalCap.stderr, /Case cap must be a whole number/);
+  assert.match(fractionalCap.stderr, /crosslook plan --help/);
 
   const excessiveLift = planCommand('--pilot-discordance', '0.4', '--paired-lift', '0.400000000000000001');
   assert.equal(excessiveLift.status, 1);
