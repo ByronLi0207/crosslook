@@ -15,20 +15,19 @@
   <header class="masthead">
     <div class="shell masthead-inner">
       <a class="wordmark" href="./" aria-label="Crosslook home">
-        <span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>
         Crosslook
       </a>
       <nav aria-label="Main navigation">
         <a href="#replay">Replay</a>
         <a href="#method">Method</a>
-        <a class="nav-export" href="#export">Export CSV <span aria-hidden="true">&darr;</span></a>
+        <a class="nav-export" href="#export">Export CSV</a>
       </nav>
     </div>
   </header>
 
   <main id="main" class="shell" tabindex="-1">
     <section class="intro" aria-labelledby="headline">
-      <h1 id="headline">How much does<br class="intro-break"> peeking cost<span class="headline-question">?</span></h1>
+      <h1 id="headline">False-positive risk when you peek at a paired experiment</h1>
       <div class="intro-copy">
         <p>Compare what happens when you check a paired binary experiment at every look, wait until the end, or use a rule designed for repeated monitoring.</p>
         <p class="intro-context">Exact null path counts, with probabilities displayed as rounded values. The audit runs entirely in your browser.</p>
@@ -150,7 +149,7 @@
             <input id="alternative" name="alternative" type="text" required inputmode="decimal" value="60" aria-describedby="alternative-range">
             <span aria-hidden="true">%</span>
           </div>
-          <button class="button primary" type="submit">Update audit <span aria-hidden="true">&rarr;</span></button>
+          <button class="button primary" type="submit">Update audit</button>
           <p class="design-note">Choose these settings before viewing outcomes.</p>
           <p id="design-progress" class="analysis-progress" role="status"></p>
           <p id="design-error" class="error" role="alert" hidden></p>
@@ -234,15 +233,15 @@
         <p>A discordant pair is a win for A or B. Concordant pairs do not change the test. Under the null, each discordant sign is fair given the preceding history and the current discordance. The alternative win rate is the probability that A wins <em>among discordant pairs</em>.</p>
         <p>Use genuinely matched binary outcomes, for example two systems scored on the same cases. The calculations assume independent signs with a common probability for the alternative. They do not apply to an independent two-arm A/B test by treating arbitrary rows as matched pairs.</p>
         <p>Prespecify the horizon, look schedule, and rule before checking outcomes. Alpha spending controls error on its stated schedule. The e-process allows monitoring under its conditional null assumptions. The audit describes operating probabilities and does not establish that a replay meets those assumptions.</p>
-        <a class="text-link" href="./method.html">Calculation details <span aria-hidden="true">&rarr;</span></a>
+        <a class="text-link" href="./method.html">Calculation details</a>
       </div>
       <aside class="export-card" id="export">
         <h2>Take the audit with you</h2>
         <p>The audit CSV contains design results for all four rules. The replay CSV includes the applied schedule, observed statistics and data-pair indices.</p>
         <p id="export-design" class="export-design"></p>
         <div class="export-actions">
-          <button id="export-button" class="button secondary" type="button">Download audit CSV <span aria-hidden="true">&darr;</span></button>
-          <button id="replay-export-button" class="button secondary" type="button">Download replay CSV <span aria-hidden="true">&darr;</span></button>
+          <button id="export-button" class="button secondary" type="button">Download audit CSV</button>
+          <button id="replay-export-button" class="button secondary" type="button">Download replay CSV</button>
         </div>
       </aside>
     </section>

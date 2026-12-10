@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
@@ -9,7 +10,7 @@ import {
 
 const MAX_CSV_BYTES = 4 * 1024 * 1024;
 const policyColumnWidth = Math.max(...Object.values(POLICY_LABELS).map(label => label.length)) + 2;
-const help = `Usage: npm run --silent demo -- [options]
+const help = `Usage: crosslook [options]
 
   --horizon <n>       Planned number of discordances (1-1000)
   --stride <n>        Interval between scheduled looks (1-1000)

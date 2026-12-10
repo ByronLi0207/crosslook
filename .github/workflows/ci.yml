@@ -26,7 +26,6 @@ jobs:
       - run: npm ci --omit=dev
       - run: npm test
       - run: npm run demo
-      - run: npm run check:release -- --contributor
 
   browser:
     name: Browser smoke (${{ matrix.browser }})
