@@ -1,0 +1,11 @@
+{
+  "time": "QA_Completed_UTC",
+  "part": "Part_Serial",
+  "line": "Equipment_ID",
+  "shift": "Shift",
+  "lot": "Lot_ID",
+  "item": "Item_No",
+  "reference": "Metrology_Burr_um",
+  "a": "Cam_3_4_Burr_um",
+  "b": "Cam_3_3_Burr_um"
+}

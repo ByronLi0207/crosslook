@@ -131,6 +131,35 @@ Wrote quality-errors.csv
 
 Use `--output quality-errors.md` with `--errors` for a Markdown table. Review the missed rejects and false rejects with the usual release checks.
 
+## Review vision errors by line and shift
+
+From the repository root, run the grouped report on the [synthetic MES export](../examples/vision-mes-sample.csv). It contains 36 example parts from two presses and two shifts. Metrology is the reference. A reading of 80 µm or higher means reject. This example uses a 5% alpha-spending plan with a check every five disagreements through 15. Set the threshold, rule, and schedule before looking at the data.
+
+```sh
+node scripts/vision-pairs.mjs examples/vision-mes-sample.csv \
+  --mapping examples/vision-mes-columns.json --threshold-um 80 --grouped \
+  --rule spending --horizon 15 --stride 5 --a-name 'Vision v3.4' --b-name 'Vision v3.3' \
+  --output quality.md
+```
+
+```text
+Alpha spending: First crossing favors A at data pair 13. Full file: A missed 2 of 12 rejects and falsely rejected 1 of 24 passes. B missed 3 of 12 rejects and falsely rejected 16 of 24 passes.
+Wrote quality.md
+```
+
+The crossing part is `BRX-28013` from lot `LOT-2811-01`. The report gives full-file and group counts together. Here are the full-file row and the row for Press-07 on the night shift.
+
+| Line | Shift | A missed rejects | B missed rejects | A false rejects | B false rejects |
+| --- | --- | --- | --- | --- | --- |
+| Full file |  | 2 / 12 | 3 / 12 | 1 / 24 | 16 / 24 |
+| Press-07 | Night | 2 / 3 | 0 / 3 | 0 / 6 | 4 / 6 |
+
+Missed rejects are out of metrology rejects. False rejects are out of metrology passes. The parts to review keep their original part, lot, and item IDs. Use the group counts with your release checks.
+
+Use `--output quality.csv` for the same report in Excel. Import numeric or date-like IDs as text to keep the original characters. Each run writes one file.
+
+Copy the [column mapping](../examples/vision-mes-columns.json) for your own UTF-8 export. Set each value to the matching CSV header. The `reference`, `a`, and `b` columns must use µm. Use the number and date formats in [Archive a paired replay](#archive-a-paired-replay). Include `line` and `shift` for grouped reports, and add `lot` and `item` when the export has them. Reuse the mapping next month. Update the camera column names when they change, and set the version labels with `--a-name` and `--b-name`. To save only `case_id,a,b` for a separate replay, keep the input, mapping, threshold, and a new `.csv` output path, and omit the grouped and replay options.
+
 ## Plan with a case budget
 
 This example has 40% pilot disagreement, an eight-point accuracy gain, and a budget of 250 paired cases.

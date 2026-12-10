@@ -47,6 +47,7 @@ cd crosslook
 | Replay NOAA water levels | `npx github:ByronLi0207/crosslook --horizon 493 --stride 25 --pairs examples/battery-pairs.csv` | [The Battery case](docs/case-battery.md) |
 | Save the observed looks | `npx github:ByronLi0207/crosslook --example --replay-csv > replay.csv` | [Export a replay](docs/guide.md#export-a-design-or-a-replay) |
 | Save a paired replay report | `node scripts/vision-pairs.mjs examples/vision-burr-inspection.csv --threshold-um 80 --output pairs.csv && node scripts/demo.mjs --pairs pairs.csv --rule spending --horizon 15 --stride 5 --a-name v2.8 --b-name v2.7 --score-definition 'Correct call at 80 µm (reject at or above)' --report handoff.md` | [Archive a paired replay](docs/guide.md#archive-a-paired-replay) |
+| Review vision errors by line and shift | `node scripts/vision-pairs.mjs examples/vision-mes-sample.csv --mapping examples/vision-mes-columns.json --threshold-um 80 --grouped --rule spending --horizon 15 --stride 5 --a-name 'Vision v3.4' --b-name 'Vision v3.3' --output quality.md` | [Review vision errors by line and shift](docs/guide.md#review-vision-errors-by-line-and-shift) |
 | Open the browser preview | `npm start` | [Quick start](docs/guide.md#quick-start) |
 
 Run the budget command without `--csv` to see the chance of reaching the horizon and power by the case cap.
