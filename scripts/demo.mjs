@@ -19,7 +19,7 @@ const help = `Usage: crosslook [options]
   --stride <n>        Number of discordant pairs between looks (1-1000)
   --alpha <decimal>   False-positive target (0 < alpha < 1)
   --alternative <q>   A-win probability among discordances (0 <= q <= 1)
-  --pairs <file>      Replay a local a,b CSV (up to 100,000 pairs and 4 MiB)
+  --pairs <file>      Replay a local a,b CSV with optional case_id (up to 100,000 pairs and 4 MiB)
   --example           Replay the built-in example
   --csv               Write the design and per-look cutoffs as CSV
   --replay-csv        Write the replay as CSV. Requires --pairs or --example.
@@ -187,7 +187,8 @@ function printReplay(observed, horizon, synthetic) {
     if (crossing) {
       const otherWins = crossing.n - crossing.aWins;
       const direction = crossing.aWins > otherWins ? 'A' : 'B';
-      status = `First rejects in favor of ${direction} at discordance ${crossing.n} (data pair ${crossing.pairIndex}, ${crossing.aWins} A wins and ${otherWins} B wins)`;
+      const caseLabel = crossing.caseId === undefined ? '' : `, case_id ${JSON.stringify(crossing.caseId)}`;
+      status = `First rejects in favor of ${direction} at discordance ${crossing.n} (data pair ${crossing.pairIndex}${caseLabel}, ${crossing.aWins} A wins and ${otherWins} B wins)`;
     }
     console.log(`${label.padEnd(policyColumnWidth)}${status}`);
   }
@@ -240,7 +241,15 @@ async function main() {
     alternative: parseAlternativeDecimal(values.alternative ?? DEFAULT_CONFIG.alternative),
   };
   const result = audit(config);
-  const input = values.pairs === undefined ? null : parsePairsCsv(await readCsv(values.pairs, 'paired'));
+  let input = null;
+  if (values.pairs !== undefined) {
+    const csv = await readCsv(values.pairs, 'paired');
+    try {
+      input = parsePairsCsv(csv);
+    } catch (error) {
+      throw new Error(`${JSON.stringify(values.pairs)}: ${error.message}`, { cause: error });
+    }
+  }
   const notice = alternativeWeightNotice(result.config.alternative);
   if (notice) {
     const message = values.details ? notice : 'The alternative is so close to 0 or 1 that a win probability rounds to an endpoint. Use --details for how this affects the calculation.';

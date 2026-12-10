@@ -169,7 +169,34 @@ async function checkCsvImport(page) {
   assert.match(await page.locator('#source-label').innerText(), /spreadsheet\.csv/);
   assert.deepEqual(await downloadReplay(page), replay);
 
+  await checkCaseIdImport(page, file);
   await checkSameFileReplay(page, file);
+}
+
+async function checkCaseIdImport(page, file) {
+  await file.setInputFiles({
+    name: 'paired-cases.csv', mimeType: 'text/csv',
+    buffer: Buffer.from('\uFEFF\r\n " CASE_ID " , A , B \r\n0001,1,0\r\n\r\n0002,1,1\r\n'
+      + '0003,1,0\r\n0004,1,0\r\n0005,1,0\r\n0006,1,0\r\n"QC,1,007",1,0\r\n'),
+  });
+  await page.getByText('Loaded: paired-cases.csv', { exact: true }).waitFor();
+  const card = page.locator('#crossing-cards [data-policy="naive"]');
+  assert.match(await card.innerText(), /Discordance 6 \(data pair 7, case ID QC,1,007\)/);
+  const replay = await downloadReplay(page);
+  const [header, ...rows] = replay.toString('utf8').trimEnd().split('\n');
+  assert.match(header, /,first_crossing,case_id$/);
+  const naive = look => rows.find(row => row.startsWith(`100,1,0.05,0.6,naive,${look},`));
+  assert.match(naive(1), /,false,0001$/);
+  assert.match(naive(6), /,true,"QC,1,007"$/);
+  assert.match(naive(7), /^100,1,0.05,0.6,naive,7,false,,.*,$/);
+
+  await file.setInputFiles({
+    name: 'missing-id.csv', mimeType: 'text/csv',
+    buffer: Buffer.from('a,b,case_id\r\n1,0,QC-01\r\n\r\n0,1,\r\n'),
+  });
+  await page.locator('#replay-error').filter({ hasText: /missing-id\.csv.*Line 4, column 3 \(case_id\)/ }).waitFor();
+  assert.equal(await page.locator('#source-label').innerText(), 'Loaded: paired-cases.csv');
+  assert.deepEqual(await downloadReplay(page), replay);
 }
 
 async function checkPrecision(page) {

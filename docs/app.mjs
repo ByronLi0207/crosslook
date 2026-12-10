@@ -182,8 +182,9 @@ function describeDesign() {
 }
 
 function crossingDescription(crossing, policy, observedLooks, reachedHorizon) {
-  if (crossing) return `First rejection · Discordance ${number.format(crossing.n)} (data pair ${number.format(crossing.pairIndex)})`;
-  return noCrossingStatus(policy, observedLooks, reachedHorizon);
+  if (!crossing) return noCrossingStatus(policy, observedLooks, reachedHorizon);
+  const caseLabel = crossing.caseId === undefined ? '' : `, case ID ${crossing.caseId}`;
+  return `First rejection · Discordance ${number.format(crossing.n)} (data pair ${number.format(crossing.pairIndex)}${caseLabel})`;
 }
 
 function formatCutoffs(lower, upper) {
@@ -439,7 +440,7 @@ async function updateAnalysis(scope, config, input, nextSource) {
   try {
     const auditUpdated = await analysis.apply(scope, nextSource, async () => {
       if (input instanceof File && input.size > MAX_CSV_BYTES) {
-        throw new RangeError('The CSV exceeds 4 MiB. Save only the a,b outcome columns or use a shorter sequence.');
+        throw new RangeError('The CSV exceeds 4 MiB. Keep the outcome columns and any case IDs, or use a shorter sequence.');
       }
       let csv = input;
       if (typeof input === 'function') csv = await input();
@@ -456,7 +457,7 @@ async function updateAnalysis(scope, config, input, nextSource) {
     showReplay();
   } catch (error) {
     if (scope === 'design') showDesignError(error);
-    else showError(errorId, error);
+    else showError(errorId, input instanceof File ? new Error(`${input.name}: ${error.message}`) : error);
   } finally {
     setAnalysisPending(scope, false);
   }

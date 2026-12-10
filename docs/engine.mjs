@@ -359,26 +359,40 @@ export function audit(options) {
 }
 
 const PAIR_COLUMNS = ['a', 'b'];
+const ID_FIRST_COLUMNS = ['case_id', ...PAIR_COLUMNS];
+const ID_LAST_COLUMNS = [...PAIR_COLUMNS, 'case_id'];
+const PAIR_HEADER_HELP = 'Use "a,b", "case_id,a,b" or "a,b,case_id" as the header.';
+const PAIR_HEADER_EXTRA = 'Keep only the a,b columns and optional case_id.';
 
-function pairFieldLocation(lineNumber, column) {
-  return `Line ${lineNumber}, column ${column + 1} (${PAIR_COLUMNS[column]})`;
+function pairFieldLocation(lineNumber, column, name) {
+  return `Line ${lineNumber}, column ${column + 1}${name ? ` (${name})` : ''}`;
 }
 
-function readPairFields(line, lineNumber) {
+function extraPairField(lineNumber, column, repair) {
+  return new SyntaxError(`${pairFieldLocation(lineNumber, column)}: extra field. ${repair}`);
+}
+
+function readPairFields(line, lineNumber, columns) {
   const fields = [];
   // Consume one field at a time so a comma inside quotes does not shift the column.
-  const pattern = /(?:\s*"([^"]*)"\s*|([^",]*))(,|$)/y;
-  for (let column = 0; column < PAIR_COLUMNS.length; column++) {
+  const pattern = /(?:\s*"((?:[^"]|"")*)"\s*|([^",]*))(,|$)/y;
+  const maxFields = columns?.length ?? ID_LAST_COLUMNS.length;
+  for (let column = 0; column < maxFields; column++) {
     const match = pattern.exec(line);
     if (!match) {
-      throw new SyntaxError(`${pairFieldLocation(lineNumber, column)}: malformed quoted field. Use simple values with optional double quotes.`);
+      throw new SyntaxError(`${pairFieldLocation(lineNumber, column, columns?.[column])}: malformed quoted field. Keep the field on one line, enclose it in double quotes, and double any quotes inside it.`);
     }
-    fields.push((match[1] ?? match[2]).trim());
-    if (column === 0 && !match[3]) {
-      throw new SyntaxError(`${pairFieldLocation(lineNumber, 1)}: missing field. Separate the a,b columns with a comma.`);
+    fields.push(match[1]?.replaceAll('""', '"') ?? match[2]);
+    if (!match[3]) {
+      if (columns && fields.length < maxFields) {
+        const missing = columns[fields.length];
+        throw new SyntaxError(`${pairFieldLocation(lineNumber, fields.length, missing)}: missing field. Add the ${missing} value and separate fields with commas.`);
+      }
+      break;
     }
-    if (column === 1 && match[3]) {
-      throw new SyntaxError(`Line ${lineNumber}, column 3: extra field. Keep only the a,b columns.`);
+    if (fields.length === maxFields) {
+      const repair = columns ? `Keep only the ${columns.join(',')} columns.` : PAIR_HEADER_EXTRA;
+      throw extraPairField(lineNumber, fields.length, repair);
     }
   }
   return fields;
@@ -390,14 +404,21 @@ export function parsePairsCsv(text) {
   const headerIndex = lines.findIndex(line => line.trim());
   if (headerIndex === -1) throw new SyntaxError('Line 1, column 1: missing CSV header a,b.');
   const headerLine = headerIndex + 1;
-  const header = readPairFields(lines[headerIndex], headerLine);
-  for (const [column, name] of PAIR_COLUMNS.entries()) {
-    if (header[column].toLowerCase() !== name) {
-      throw new SyntaxError(`${pairFieldLocation(headerLine, column)}: expected header ${name}. Use a,b in that order.`);
+  const header = readPairFields(lines[headerIndex], headerLine).map(field => field.trim().toLowerCase());
+  const columns = header[0] === 'case_id' ? ID_FIRST_COLUMNS
+    : header[2] === 'case_id' ? ID_LAST_COLUMNS : PAIR_COLUMNS;
+  if (header.length > columns.length) {
+    throw extraPairField(headerLine, columns.length, PAIR_HEADER_EXTRA);
+  }
+  for (const [column, name] of columns.entries()) {
+    if (header[column] !== name) {
+      throw new SyntaxError(`${pairFieldLocation(headerLine, column, name)}: expected header ${name}. ${PAIR_HEADER_HELP}`);
     }
   }
 
   const pairs = [];
+  const aColumn = columns.indexOf('a');
+  const idColumn = columns.indexOf('case_id');
   for (let index = headerLine; index < lines.length; index++) {
     const line = lines[index];
     if (!line.trim()) continue;
@@ -405,13 +426,22 @@ export function parsePairsCsv(text) {
     if (pairs.length === MAX_PAIRS) {
       throw new RangeError(`Line ${lineNumber}, column 1: Use at most ${MAX_PAIRS} pairs.`);
     }
-    const values = readPairFields(line, lineNumber);
-    pairs.push(values.map((value, column) => {
+    const values = readPairFields(line, lineNumber, columns);
+    const pair = [aColumn, aColumn + 1].map(column => {
+      const value = values[column].trim();
       if (value !== '0' && value !== '1') {
-        throw new SyntaxError(`${pairFieldLocation(lineNumber, column)}: expected 0 or 1. Check the original outcome.`);
+        throw new SyntaxError(`${pairFieldLocation(lineNumber, column, columns[column])}: expected 0 or 1. Check the original outcome.`);
       }
       return Number(value);
-    }));
+    });
+    if (idColumn !== -1) {
+      const caseId = values[idColumn];
+      if (!caseId.trim()) {
+        throw new SyntaxError(`${pairFieldLocation(lineNumber, idColumn, 'case_id')}: missing case ID. Enter the original case ID.`);
+      }
+      pair.push(caseId);
+    }
+    pairs.push(pair);
   }
   if (!pairs.length) throw new SyntaxError(`Line ${headerLine + 1}, column 1: add at least one pair of outcomes after the header.`);
   return pairs;
@@ -440,13 +470,20 @@ export function replay(pairs, result) {
   let aWins = 0;
   let discordant = 0;
   let monitoredAWins = 0;
+  let hasCaseIds = false;
 
   for (const [index, pair] of pairs.entries()) {
-    if (!Array.isArray(pair) || pair.length !== 2 || !pair.every(value => value === 0 || value === 1)
-      || pair[0] === undefined || pair[1] === undefined) {
+    if (!Array.isArray(pair) || (pair.length !== 2 && pair.length !== 3)
+      || (pair[0] !== 0 && pair[0] !== 1) || (pair[1] !== 0 && pair[1] !== 1)) {
       throw new TypeError(`Pair ${index + 1} must contain exactly two binary numbers.`);
     }
-    const [a, b] = pair;
+    const [a, b, caseId] = pair;
+    if (pair.length === 3) {
+      if (typeof caseId !== 'string' || !caseId.trim()) {
+        throw new TypeError(`Pair ${index + 1} must have a nonblank case ID.`);
+      }
+      hasCaseIds = true;
+    }
     if (a === b) continue;
     discordant++;
     aWins += a;
@@ -455,6 +492,7 @@ export function replay(pairs, result) {
     if (discordant !== looks[lookIndex]) continue;
 
     const point = { n: discordant, pairIndex: index + 1, aWins };
+    if (caseId !== undefined) point.caseId = caseId;
     const eValue = mixtureEValue(discordant, aWins);
     rows.push({
       ...point,
@@ -482,6 +520,7 @@ export function replay(pairs, result) {
     monitoredBWins: monitored - monitoredAWins,
     firstCrossings,
     rows,
+    ...(hasCaseIds ? { hasCaseIds } : {}),
   };
 }
 
@@ -521,18 +560,24 @@ export function auditCsv({ config, policies }) {
 
 export function replayCsv({ config, policies }, observed) {
   const lines = [
-    'horizon,stride,alpha,alternative,policy,discordances,look_reached,data_pair_index,a_wins,fixed_look_p_value,e_value,lower_a_wins,upper_a_wins,first_crossing',
+    'horizon,stride,alpha,alternative,policy,discordances,look_reached,data_pair_index,a_wins,fixed_look_p_value,e_value,lower_a_wins,upper_a_wins,first_crossing'
+      + (observed.hasCaseIds ? ',case_id' : ''),
   ];
   const settings = csvSettings(config);
   for (const name of POLICY_NAMES) {
     const first = observed.firstCrossings[name];
     for (const [index, boundary] of policies[name].rows.entries()) {
       const look = observed.rows[index];
-      lines.push([
+      const fields = [
         ...settings, name, boundary.n, look !== undefined, look?.pairIndex, look?.aWins, look?.pValue,
         look?.eValue,
         boundary.lower, boundary.upper, look ? first?.n === boundary.n : null,
-      ].join(','));
+      ];
+      if (observed.hasCaseIds) {
+        const caseId = look?.caseId ?? '';
+        fields.push(/[",\r\n]|^\s|\s$/.test(caseId) ? `"${caseId.replaceAll('"', '""')}"` : caseId);
+      }
+      lines.push(fields.join(','));
     }
   }
   return lines.join('\n') + '\n';

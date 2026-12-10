@@ -53,6 +53,104 @@ test('CLI replay CSV records reached looks, observed statistics and inclusive po
   assert.deepEqual(find('fixed', '10').slice(6), ['false', '', '', '', '', '1', '9', '']);
 });
 
+test('CLI replays case IDs in either column position and matches the first crossing found by enumeration', t => {
+  const cases = [
+    ['CMP-0001', 1, 0],
+    ['CMP-0002', 1, 1],
+    ['1,000', 0, 1],
+    ...Array.from({ length: 7 }, (_, i) => [`CMP-000${i + 4}`, 1, 0]),
+    ['CMP-011, "north"', 1, 0],
+    ['CMP-0012', 1, 0],
+    ['000013', 1, 0],
+  ];
+
+  let discordances = 0;
+  let aWins = 0;
+  let first;
+  for (const [index, [id, a, b]] of cases.entries()) {
+    if (a === b) continue;
+    discordances++;
+    aWins += a;
+    if (discordances % 2 !== 0) continue;
+
+    // Every ordering of the discordant signs is equally likely under the null.
+    const paths = 2 ** discordances;
+    const observedImbalance = Math.abs(2 * aWins - discordances);
+    let extreme = 0;
+    for (let code = 0; code < paths; code++) {
+      const wins = code.toString(2).replaceAll('0', '').length;
+      if (Math.abs(2 * wins - discordances) >= observedImbalance) extreme++;
+    }
+    const p = extreme / paths;
+    if (p <= 0.05) {
+      first = { id, pair: index + 1, discordances, aWins, p };
+      break;
+    }
+  }
+  assert.deepEqual(first, { id: 'CMP-011, "north"', pair: 11, discordances: 10, aWins: 9, p: 0.021484375 });
+
+  for (const idFirst of [true, false]) {
+    const header = idFirst ? ' " Case_ID " , A , b ' : ' A , b , " Case_ID " ';
+    const rows = cases.map(([id, a, b]) => {
+      const quotedId = `"${id.replaceAll('"', '""')}"`;
+      return (idFirst ? [quotedId, a, b] : [a, b, quotedId]).join(',');
+    });
+    rows.splice(2, 0, '');
+    const input = sampleFile(t, ['\uFEFF', header, ...rows, ''].join('\r\n'));
+    const flags = ['--horizon', '14', '--stride', '2', '--pairs', input];
+
+    const summary = run(...flags);
+    assert.equal(summary.status, 0, summary.stderr);
+    const firstLine = summary.stdout.split('\n').find(line => line.startsWith('Repeated peeking  First rejects'));
+    assert.equal(firstLine, `Repeated peeking  First rejects in favor of A at discordance ${first.discordances} (data pair ${first.pair}, case_id ${JSON.stringify(first.id)}, 9 A wins and 1 B wins)`);
+
+    const exported = run(...flags, '--replay-csv');
+    assert.equal(exported.status, 0, exported.stderr);
+    const [columns, ...records] = exported.stdout.trimEnd().split('\n');
+    assert.equal(columns.split(',').at(-1), 'case_id');
+    const findNaive = n => records.find(line => line.startsWith(`14,2,0.05,0.6,naive,${n},`)).split(',');
+    const crossing = findNaive(first.discordances);
+    assert.deepEqual(crossing.slice(5, 10), [String(first.discordances), 'true', String(first.pair), String(first.aWins), String(first.p)]);
+    assert.equal(crossing[13], 'true');
+    assert.equal(crossing.slice(14).join(','), '"CMP-011, ""north"""');
+    assert.equal(findNaive(2).slice(14).join(','), '"1,000"');
+    assert.deepEqual(findNaive(12).slice(13), ['false', '000013']);
+    assert.deepEqual(findNaive(14).slice(13), ['', '']);
+  }
+});
+
+test('CLI names the paired file and locates invalid case_id CSV fields', t => {
+  for (const [contents, message] of [
+    ['case_id,a,b\r\nCMP-001,1,0\r\n\r\n" ",0,1\r\n', /Line 4, column 1 \(case_id\).*\b(?:add|enter|provide|use)\b/i],
+    ['a,b,case_id\n1,0\n', /Line 2, column 3 \(case_id\).*missing field/i],
+    ['case_id,a,b\nCMP-001,"1,000",0\n', /Line 2, column 2 \(a\).*expected 0 or 1/i],
+    ['a,b,case_id,status\n1,0,CMP-001,active\n', /Line 1, column 4.*extra field.*keep only/i],
+    ['a,b,case_id\n1,0,CMP-001,active\n', /Line 2, column 4.*extra field.*keep only/i],
+  ]) {
+    const input = sampleFile(t, contents);
+    const result = run('--replay-csv', '--horizon', '8', '--pairs', input);
+    assert.equal(result.status, 1, result.stdout);
+    assert.equal(result.stdout, '');
+    assert.ok(result.stderr.includes(JSON.stringify(input)), result.stderr);
+    assert.match(result.stderr, message);
+  }
+});
+
+test('CLI keeps the case_id export column when no look is reached', t => {
+  const input = sampleFile(t, 'a,b,case_id\n1,1,007\n0,0,008\n');
+  const result = run('--replay-csv', '--horizon', '6', '--stride', '2', '--pairs', input);
+  assert.equal(result.status, 0, result.stderr);
+  const [header, ...lines] = result.stdout.trimEnd().split('\n');
+  assert.equal(header.split(',').at(-1), 'case_id');
+  assert.equal(lines.length, 12);
+  for (const line of lines) {
+    const fields = line.split(',');
+    assert.equal(fields[6], 'false');
+    assert.equal(fields.length, 15);
+    assert.equal(fields.at(-1), '');
+  }
+});
+
 test('CLI replay CSV requires a source and accepts the explicit bundled example', () => {
   const missing = run('--replay-csv');
   assert.equal(missing.status, 1, missing.stdout);

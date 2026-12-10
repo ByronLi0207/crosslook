@@ -82,7 +82,7 @@
         <li><code>null_endpoint</code>, <code>alt_endpoint</code>, <code>alt_endpoint_a</code>, and <code>alt_endpoint_b</code> classify the cumulative probabilities as <code>zero</code>, <code>interior</code>, or <code>one</code>.</li>
         <li><code>fits_ceiling</code> is true when cumulative null risk through this look is at most the configured alpha.</li>
       </ul>
-      <p>The replay CSV keeps the design settings, rule, discordance count, and cutoffs. <code>look_reached</code> records whether the replay reached the look. <code>data_pair_index</code>, <code>a_wins</code>, <code>fixed_look_p_value</code>, and <code>e_value</code> describe the observed outcomes. <code>first_crossing</code> marks the first rejection for each rule. The observed fields and first-crossing indicator are blank at unreached looks.</p>
+      <p>The replay CSV keeps the design settings, rule, discordance count, and cutoffs. <code>look_reached</code> records whether the replay reached the look. <code>data_pair_index</code>, <code>a_wins</code>, <code>fixed_look_p_value</code>, and <code>e_value</code> describe the observed outcomes. <code>first_crossing</code> marks the first rejection for each rule. An input <code>case_id</code> column adds a final export column with the ID of the pair that reached the look. The observed fields and first-crossing indicator are blank at unreached looks.</p>
     </section>
 
     <section class="section method-text" aria-labelledby="scope">

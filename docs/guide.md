@@ -77,9 +77,9 @@ Run `npm run demo -- --example` to replay the built-in sequence. Repeated peekin
 
 ## Work with your own pairs
 
-Import a UTF-8 CSV with only the `a,b` columns in that order, and one pair per row in observation order. Header case and surrounding spaces are ignored. Remove unrelated columns before importing. The bundled four-row file includes all four outcomes. [Four-row example CSV](example-pairs.csv).
+Import a UTF-8 CSV with `a,b` in that order, and one pair per row in observation order. You can add `case_id` before `a` or after `b`. With this column, give every pair an ID. Keep leading zeros and quote IDs that contain commas. Header case and surrounding spaces are ignored. Remove unrelated columns before importing. The bundled four-row file includes all four outcomes. [Four-row example CSV](example-pairs.csv).
 
-A discordance is a pair where A and B differ. Concordances remain in the original pair count. A look happens after a scheduled number of discordant pairs, and the horizon is always a scheduled look. The CLI summary gives discordant win counts and the first rejection by rule. The browser also shows the ordinary fixed-look p-value and e-value at each observed look, with inclusive cutoffs at first rejections. Both report the one-based data-pair index, which skips blank lines. CSV validation errors use physical file line numbers. If the file ends early, only observed looks receive replay statistics. Design choices made after seeing outcomes make the replay exploratory.
+A discordance is a pair where A and B differ. Concordances remain in the original pair count. A look happens after a scheduled number of discordant pairs, and the horizon is always a scheduled look. The CLI summary gives discordant win counts and the first rejection by rule. The browser also shows the ordinary fixed-look p-value and e-value at each observed look, with inclusive cutoffs at first rejections. Both show the case ID at each first rejection when available, alongside the one-based data-pair index, which skips blank lines. CSV validation errors use physical file line numbers. If the file ends early, only observed looks receive replay statistics. Design choices made after seeing outcomes make the replay exploratory.
 
 Replay the bundled four-row file from the repository root. Alpha and the alternative A-win probability are fractions.
 
@@ -103,7 +103,7 @@ Pass `--pairs` followed by a local filename to replay your own ordered cases. Ru
 
 Download design CSV exports one row per rule and scheduled look. Generate the default design in a terminal with `node scripts/demo.mjs --csv > design.csv`. [CSV columns](method.html#audit-csv).
 
-Download replay CSV adds the observed statistics to the applied schedule and cutoffs. Export the crossing example from the terminal with this command.
+Download replay CSV adds the observed statistics to the applied schedule and cutoffs. If the input has `case_id`, the replay CSV adds that column with the ID of the pair that reached each look. Unreached looks have a blank ID. Export the crossing example from the terminal with this command.
 
 ```sh
 node scripts/demo.mjs --replay-csv --horizon 10 --stride 2 --pairs docs/replay-pairs.csv > replay.csv

@@ -79,9 +79,23 @@ Choosing or changing the plan after seeing outcomes makes the replay exploratory
 Use --replay-csv > replay.csv to save the observed looks and cutoffs.
 ```
 
-Use a UTF-8 CSV with only the `a,b` columns in that order. Keep one row per case in observation order and score each outcome as 0 or 1. The limit is 100,000 rows and 4 MiB. A data-pair number starts at one and skips blank lines.
+Use a UTF-8 CSV with `a,b` in that order and an optional `case_id` column. Keep one row per case in observation order and score each outcome as 0 or 1. The limit is 100,000 rows and 4 MiB. A data-pair number starts at one and skips blank lines.
 
 Use `--example` for the built-in replay. `--replay-csv` exits with status 1 unless you select exactly one source with `--pairs FILE` or `--example`. Choose one CSV output per run.
+
+### Replay with case IDs
+
+Run from the cloned repository root. The [synthetic inspection cases](examples/inspection-cases.csv) compare two classifiers on the same images. This command shows the first rejections.
+
+```sh
+npx github:ByronLi0207/crosslook --horizon 10 --stride 2 --pairs examples/inspection-cases.csv | grep 'First rejects'
+```
+
+```text
+Repeated peeking  First rejects in favor of A at discordance 6 (data pair 7, case_id "INSP-10427", 6 A wins and 0 B wins)
+```
+
+Use `case_id,a,b` or `a,b,case_id` and fill in an ID for every pair. Quote IDs containing commas. The browser accepts the same files. For CSV output, replace the pipe with `--replay-csv > replay.csv`. The last column contains the case ID for each reached look and is blank at unreached looks.
 
 ## In the browser
 

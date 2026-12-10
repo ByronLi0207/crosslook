@@ -178,7 +178,7 @@
         <div class="import-row">
           <div>
             <strong>Open a paired CSV</strong>
-            <p id="csv-help">Keep only the <code>a,b</code> columns in that order. Enter one pair of 0 or 1 outcomes per row in observation order.</p>
+            <p id="csv-help">Use <code>a,b</code> in that order. An optional <code>case_id</code> column can go before or after them. Enter one pair of 0 or 1 outcomes per row in observation order.</p>
             <p class="sample-help"><a href="./example-pairs.csv" download>Download example CSV</a> or <a href="./replay-pairs.csv" download>Download crossing example</a>. On each shared case, 1 means a correct prediction and 0 means an incorrect one. When both predictions are wrong, enter <code>0,0</code>.</p>
           </div>
           <div class="replay-actions">
@@ -234,7 +234,7 @@
       </div>
       <aside class="export-card" id="export">
         <h2>Export results</h2>
-        <p>The design CSV contains results for all four rules. The replay CSV includes the applied schedule, observed statistics and data-pair indices.</p>
+        <p>The design CSV contains results for all four rules. The replay CSV includes the applied schedule, observed statistics, data-pair indices and any case IDs.</p>
         <p id="export-design" class="export-design"></p>
         <div class="export-actions">
           <button id="export-button" class="button secondary" type="button">Download design CSV</button>
