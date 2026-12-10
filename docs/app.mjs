@@ -1,5 +1,5 @@
 import {
-  alternativeWeightNotice, audit, auditCsv, decodeCsvBytes, DEFAULT_CONFIG, demoPairs, formatProbability,
+  alternativeWeightNotice, audit, auditCsv, decodeCsvBytes, DEFAULT_CONFIG, demoPairs, DuplicateCaseIdError, formatProbability,
   MAX_PAIRS, noCrossingStatus, POLICY_LABELS,
   replay, replayCsv, scaleDecimal,
 } from './engine.mjs';
@@ -358,14 +358,14 @@ function runDesign(event) {
   showDesignError(null);
   readDraft();
   try {
-    const { draft, csv, source } = analysis.current;
-    updateAnalysis('design', parseDesignDraft(draft), csv, source);
+    const { draft, csv, source, allowDuplicateCaseIds } = analysis.current;
+    updateAnalysis('design', parseDesignDraft(draft), csv, source, allowDuplicateCaseIds);
   } catch (error) {
     showDesignError(error);
   }
 }
 
-function requestAnalysis(config, csv) {
+function requestAnalysis(config, csv, allowDuplicateCaseIds) {
   const instance = worker ??= new Worker(new URL('./audit-worker.mjs', import.meta.url), { type: 'module' });
   const id = ++analysisId;
   return new Promise((resolve, reject) => {
@@ -384,7 +384,8 @@ function requestAnalysis(config, csv) {
     const onMessage = ({ data }) => {
       if (data?.id !== id) return;
       clearRequest();
-      if (data.error) reject(new Error(data.error));
+      if (data.duplicateCaseId) reject(new DuplicateCaseIdError(data.error));
+      else if (data.error) reject(new Error(data.error));
       else resolve(data);
     };
     const onError = (event) => {
@@ -398,7 +399,7 @@ function requestAnalysis(config, csv) {
     instance.addEventListener('messageerror', onMessageError);
     const request = config ? { config } : { appliedAudit: analysis.current.audit };
     try {
-      instance.postMessage({ id, csv, ...request });
+      instance.postMessage({ id, csv, allowDuplicateCaseIds, ...request });
     } catch {
       fail('Could not send the request to the audit worker. Try again.');
     }
@@ -430,7 +431,7 @@ async function readCrossingCsv() {
   }
 }
 
-async function updateAnalysis(scope, config, input, nextSource) {
+async function updateAnalysis(scope, config, input, nextSource, allowDuplicateCaseIds = false) {
   if (analysisPending) return;
   const example = scope === 'example';
   const errorId = scope === 'design' ? 'design-error' : 'replay-error';
@@ -445,8 +446,16 @@ async function updateAnalysis(scope, config, input, nextSource) {
       let csv = input;
       if (typeof input === 'function') csv = await input();
       else if (input instanceof File) csv = decodeCsvBytes(new Uint8Array(await input.arrayBuffer()));
-      const result = await requestAnalysis(config, csv);
-      return { ...result, csv };
+      try {
+        const result = await requestAnalysis(config, csv, allowDuplicateCaseIds);
+        return { ...result, csv, allowDuplicateCaseIds };
+      } catch (error) {
+        if (!(input instanceof File && error instanceof DuplicateCaseIdError)) throw error;
+        const message = `${input.name}: ${error.message}\n\nReplay with repeated IDs? Each row will count as a separate observation.`;
+        if (!window.confirm(message)) throw error;
+        const result = await requestAnalysis(config, csv, true);
+        return { ...result, csv, allowDuplicateCaseIds: true };
+      }
     });
     undoButton.hidden = !analysis.canUndo;
     if (example) {

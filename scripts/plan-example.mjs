@@ -22,6 +22,31 @@ horizon ${DEFAULT_CONFIG.horizon}, stride ${DEFAULT_CONFIG.stride}, alpha ${DEFA
 Use --paired-lift=-0.08 for a negative lift.
 `;
 
+function discordantWinProbability(pilotText, liftText) {
+  // With no discordances the sign probability is immaterial to capped power.
+  if (pilotText === '0') return 0.5;
+
+  const [pilotWhole, pilotFraction = ''] = pilotText.split('.');
+  const [liftWhole, liftFraction = ''] = liftText.split('.');
+  const places = Math.max(pilotFraction.length, liftFraction.length);
+  const pilot = BigInt(pilotWhole + pilotFraction.padEnd(places, '0'));
+  const lift = BigInt(liftWhole + liftFraction.padEnd(places, '0'));
+  const numerator = pilot + lift;
+  const denominator = 2n * pilot;
+  if (numerator === 0n) return 0;
+
+  // Round the exact ratio to 53 binary digits, using ties to even.
+  const lengthDifference = denominator.toString(2).length - numerator.toString(2).length;
+  let shift = 52 + lengthDifference;
+  if ((numerator << BigInt(lengthDifference)) < denominator) shift++;
+  const scaled = numerator << BigInt(shift);
+  const quotient = scaled / denominator;
+  const remainder = scaled % denominator;
+  const roundUp = 2n * remainder > denominator
+    || (2n * remainder === denominator && quotient % 2n !== 0n);
+  return Number(roundUp ? quotient + 1n : quotient) * 2 ** -shift;
+}
+
 function binomialReach(caseCap, probability) {
   const reach = new Float64Array(caseCap + 1);
   if (probability === 0) {
@@ -70,8 +95,9 @@ export function summarizeCaseCap({ config, policies }, discordanceProbability, c
 }
 
 export function runPlan(args) {
-  const { values } = parseArgs({
+  const { values, tokens } = parseArgs({
     args,
+    tokens: true,
     options: {
       'pilot-discordance': { type: 'string' },
       'paired-lift': { type: 'string' },
@@ -84,6 +110,14 @@ export function runPlan(args) {
       help: { type: 'boolean' },
     },
   });
+  const seen = new Set();
+  for (const token of tokens) {
+    if (token.kind !== 'option' || token.value === undefined) continue;
+    if (seen.has(token.name)) {
+      throw new Error(`Option --${token.name} appears more than once. Remove the duplicate and provide one value.`);
+    }
+    seen.add(token.name);
+  }
   if (values.help) {
     process.stdout.write(help);
     return;
@@ -107,9 +141,13 @@ export function runPlan(args) {
   const stride = parseWholeNumber(values.stride ?? DEFAULT_CONFIG.stride, 'Look stride');
   const alpha = values.alpha ?? DEFAULT_CONFIG.alpha;
   const pilotDiscordance = Number(pilotText);
-  const pairedLift = Number(liftText);
-  // With no discordances the sign probability is immaterial to capped power.
-  const q = pilotDiscordance === 0 ? 0.5 : (1 + pairedLift / pilotDiscordance) / 2;
+  if ((pilotDiscordance === 0 || pilotDiscordance === 1) && pilotText !== String(pilotDiscordance)) {
+    throw new RangeError('--pilot-discordance rounds to zero or one at case-budget precision. Enter an exact endpoint or a value farther from it.');
+  }
+  const q = discordantWinProbability(pilotText, liftText);
+  if ((q === 0 && liftText !== `-${pilotText}`) || (q === 1 && liftText !== pilotText)) {
+    throw new RangeError('--paired-lift makes the A-win probability round to zero or one at sign-probability precision. Use a lift farther from the pilot bounds, or enter the exact bound for a certain outcome.');
+  }
 
   const design = audit({ horizon, stride, alpha, alternative: q });
   if (values.csv) {

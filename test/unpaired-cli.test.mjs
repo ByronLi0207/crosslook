@@ -39,6 +39,13 @@ test('the unpaired subcommand reports invalid options and files on stderr', () =
   }
 });
 
+test('the unpaired subcommand rejects a repeated valued option even if both values match', () => {
+  const result = run('checkout-traffic.csv', '--baseline', '0.08', '--variant', '0.10', '--trials', '2', '--seed', '42', '--seed=42');
+  assert.equal(result.status, 1, result.stdout);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /Option --seed appears more than once\. Remove the duplicate and provide one value\./);
+});
+
 test('the unpaired subcommand explains its input and flags in help', () => {
   const result = run('--help');
   assert.equal(result.status, 0, result.stderr);

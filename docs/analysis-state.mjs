@@ -40,6 +40,7 @@ export class AnalysisState {
   constructor(audit, replay) {
     this.current = {
       audit, replay, csv: null, source: 'Synthetic example',
+      allowDuplicateCaseIds: false,
       selectedIndex: audit.looks.length - 1, pageIndex: 0,
       draft: draftForConfig(audit.config), designError: null,
     };
@@ -50,11 +51,12 @@ export class AnalysisState {
   }
 
   async apply(scope, source, load) {
-    const { audit, observed, csv } = await load();
+    const { audit, observed, csv, allowDuplicateCaseIds = false } = await load();
     const previous = this.current;
     const example = scope === 'example';
     this.current = {
       audit: audit ?? previous.audit, replay: observed, csv, source,
+      allowDuplicateCaseIds,
       selectedIndex: audit ? audit.looks.length - 1 : previous.selectedIndex,
       pageIndex: 0,
       draft: example ? draftForConfig(audit.config) : previous.draft,

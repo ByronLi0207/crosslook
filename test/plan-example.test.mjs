@@ -160,3 +160,34 @@ test('the planning command validates the case cap and the implied discordant A-w
   assert.equal(excessiveLift.status, 1);
   assert.match(excessiveLift.stderr, /Paired lift must be between/);
 });
+
+test('the planning command rejects repeated valued options', () => {
+  const result = planCommand('--pilot-discordance', '0.4', '--pilot-discordance=0.5');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Option --pilot-discordance appears more than once\. Remove the duplicate and provide one value\./);
+  assert.equal(result.stdout, '');
+});
+
+test('the planning command derives the sign probability from tiny decimal inputs', () => {
+  const result = planCommand('--pilot-discordance', '1e-323', '--paired-lift', '7e-324',
+    '--horizon', '10', '--stride', '2', '--case-cap', '20');
+  assert.equal(result.status, 0, result.stderr);
+  // R: pbinom(1, 10, 0.85) + pbinom(8, 10, 0.85, lower.tail = FALSE).
+  assert.match(result.stdout, /^Final look only +2\.15% +Yes +54\.43% +0\.00%$/m);
+});
+
+test('the planning command rejects pilot rates that round to zero or one', () => {
+  for (const rate of ['1e-324', '0.999999999999999999']) {
+    const result = planCommand('--pilot-discordance', rate, '--paired-lift', '0');
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /--pilot-discordance .* case-budget precision/);
+    assert.equal(result.stdout, '');
+  }
+});
+
+test('the planning command rejects a non-deterministic lift that rounds to a certain A win', () => {
+  const result = planCommand('--pilot-discordance', '0.4', '--paired-lift', '0.399999999999999999');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /--paired-lift .* sign-probability precision/);
+  assert.equal(result.stdout, '');
+});

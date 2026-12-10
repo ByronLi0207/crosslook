@@ -423,7 +423,9 @@ export function decodeCsvBytes(bytes, { ignoreBOM = false } = {}) {
   }
 }
 
-export function parsePairsCsv(text) {
+export class DuplicateCaseIdError extends SyntaxError {}
+
+export function parsePairsCsv(text, { allowDuplicateCaseIds = false } = {}) {
   if (typeof text !== 'string') throw new TypeError('CSV content must be text.');
   const lines = text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/);
   const headerIndex = lines.findIndex(line => line.trim());
@@ -444,6 +446,7 @@ export function parsePairsCsv(text) {
   const pairs = [];
   const aColumn = columns.indexOf('a');
   const idColumn = columns.indexOf('case_id');
+  const firstLineByCaseId = idColumn !== -1 && !allowDuplicateCaseIds ? new Map() : null;
   for (let index = headerLine; index < lines.length; index++) {
     const line = lines[index];
     if (!line.trim()) continue;
@@ -461,9 +464,15 @@ export function parsePairsCsv(text) {
     });
     if (idColumn !== -1) {
       const caseId = values[idColumn];
+      const location = pairFieldLocation(lineNumber, idColumn, 'case_id');
       if (!caseId.trim()) {
-        throw new SyntaxError(`${pairFieldLocation(lineNumber, idColumn, 'case_id')}: missing case ID. Enter the original case ID.`);
+        throw new SyntaxError(`${location}: missing case ID. Enter the original case ID.`);
       }
+      const firstLine = firstLineByCaseId?.get(caseId);
+      if (firstLine !== undefined) {
+        throw new DuplicateCaseIdError(`${location}: duplicate case ID ${JSON.stringify(caseId)} (first seen on line ${firstLine}). Remove duplicate rows or give distinct cases unique IDs.`);
+      }
+      firstLineByCaseId?.set(caseId, lineNumber);
       pair.push(caseId);
     }
     pairs.push(pair);

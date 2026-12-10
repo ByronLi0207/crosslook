@@ -50,8 +50,8 @@ Run the budget command without `--csv` to see the chance of reaching the horizon
 ## Input files
 
 - Use UTF-8 CSV. Paired rows have `a,b` in that order, with one 0 or 1 score per system per case.
-- Keep paired rows in observation order. If you add `case_id`, put it first or last and fill it for every row.
-- Unpaired rows have cumulative counts in `a_total,b_total`. Both arms start above zero and at least one count rises at every look.
+- Keep paired rows in observation order. If you add `case_id`, put it first or last and give each case a unique ID.
+- [Unpaired rows](docs/guide.md#simulate-an-unpaired-ab-plan) have cumulative counts in `a_total,b_total`. Both arms start above zero and at least one count rises at every look.
 - Quote case IDs that contain commas and counts that use thousands separators.
 
 ## Limits and assumptions

@@ -3,7 +3,7 @@ import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import {
-  alternativeWeightNotice, audit, auditCsv, decodeCsvBytes, DEFAULT_CONFIG, demoPairs, formatProbability,
+  alternativeWeightNotice, audit, auditCsv, decodeCsvBytes, DEFAULT_CONFIG, demoPairs, DuplicateCaseIdError, formatProbability,
   noCrossingStatus, parseAlternativeDecimal, parsePairsCsv, parseWholeNumber, POLICY_LABELS,
   replay, replayCsv, scaleDecimal,
 } from '../docs/engine.mjs';
@@ -20,6 +20,7 @@ const help = `Usage: crosslook [options]
   --alpha <decimal>   False-positive target (0 < alpha < 1)
   --alternative <q>   A-win probability among discordances (0 <= q <= 1)
   --pairs <file>      Replay a local a,b CSV with optional case_id (up to 100,000 pairs and 4 MiB)
+  --allow-duplicate-case-ids  Treat rows with repeated case IDs as separate observations. Requires --pairs.
   --example           Replay the built-in example
   --csv               Write the design and per-look cutoffs as CSV
   --replay-csv        Write the replay as CSV. Requires --pairs or --example.
@@ -46,6 +47,19 @@ Extra columns are ignored. Quote counts containing thousands separators.
   --seed <n>          Seed (1-4294967295, default 42)
   --help              Show these options
 `;
+
+function parseCliArgs(config) {
+  const parsed = parseArgs({ ...config, tokens: true });
+  const seen = new Set();
+  for (const token of parsed.tokens) {
+    if (token.kind !== 'option' || token.value === undefined) continue;
+    if (seen.has(token.name)) {
+      throw new Error(`Option ${token.rawName} appears more than once. Remove the duplicate and provide one value.`);
+    }
+    seen.add(token.name);
+  }
+  return parsed;
+}
 
 async function readCsv(filename, kind) {
   const sizeError = `The ${kind} CSV exceeds the 4 MiB limit.`;
@@ -116,7 +130,7 @@ function estimateLabel(rate, trials) {
 }
 
 async function runUnpaired(args) {
-  const { values, positionals } = parseArgs({
+  const { values, positionals } = parseCliArgs({
     args,
     allowPositionals: true,
     options: {
@@ -208,13 +222,14 @@ async function main() {
     await runUnpaired(process.argv.slice(3));
     return;
   }
-  const { values } = parseArgs({
+  const { values } = parseCliArgs({
     options: {
       horizon: { type: 'string' },
       stride: { type: 'string' },
       alpha: { type: 'string' },
       alternative: { type: 'string' },
       pairs: { type: 'string' },
+      'allow-duplicate-case-ids': { type: 'boolean' },
       example: { type: 'boolean' },
       csv: { type: 'boolean' },
       'replay-csv': { type: 'boolean' },
@@ -236,6 +251,10 @@ async function main() {
   if (values['replay-csv'] && !values.example && values.pairs === undefined) {
     throw new Error('--replay-csv requires --pairs FILE or --example.');
   }
+  const allowDuplicateCaseIds = values['allow-duplicate-case-ids'];
+  if (allowDuplicateCaseIds && values.pairs === undefined) {
+    throw new Error('--allow-duplicate-case-ids requires --pairs FILE.');
+  }
 
   const config = {
     horizon: parseWholeNumber(values.horizon ?? DEFAULT_CONFIG.horizon, 'Horizon'),
@@ -248,9 +267,11 @@ async function main() {
   if (values.pairs !== undefined) {
     const csv = await readCsv(values.pairs, 'paired');
     try {
-      input = parsePairsCsv(csv);
+      input = parsePairsCsv(csv, { allowDuplicateCaseIds });
     } catch (error) {
-      throw new Error(`${JSON.stringify(values.pairs)}: ${error.message}`, { cause: error });
+      const override = error instanceof DuplicateCaseIdError
+        ? ' If you intend to count each row separately, use --allow-duplicate-case-ids.' : '';
+      throw new Error(`${JSON.stringify(values.pairs)}: ${error.message}${override}`, { cause: error });
     }
   }
   const notice = alternativeWeightNotice(result.config.alternative);

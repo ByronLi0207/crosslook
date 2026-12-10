@@ -171,6 +171,7 @@ async function checkCsvImport(page) {
 
   await checkCaseIdImport(page, file);
   await checkSameFileReplay(page, file);
+  await checkDuplicateCaseIdImport(page, file);
 }
 
 async function checkCaseIdImport(page, file) {
@@ -207,6 +208,37 @@ async function checkCaseIdImport(page, file) {
     .waitFor();
   assert.equal(await page.locator('#source-label').innerText(), 'Loaded: paired-cases.csv');
   assert.deepEqual(await downloadReplay(page), replay);
+}
+
+async function checkDuplicateCaseIdImport(page, file) {
+  const source = page.locator('#source-label');
+  const previousSource = await source.innerText();
+  const input = {
+    name: 'duplicate-id.csv', mimeType: 'text/csv',
+    buffer: Buffer.from('case_id,a,b\nINSP-0007,1,0\n\n' + '"INSP-0007",1,0\n'.repeat(5)),
+  };
+  const location = /duplicate-id\.csv: Line 4, column 1 \(case_id\): duplicate case ID "INSP-0007".*line 2/i;
+  let message;
+  page.once('dialog', async dialog => {
+    message = dialog.message();
+    await dialog.dismiss();
+  });
+  await file.setInputFiles(input);
+  await page.locator('#replay-error').filter({ hasText: location }).waitFor();
+  assert.match(message, location);
+  assert.match(message, /Each row will count as a separate observation/);
+  assert.equal(await source.innerText(), previousSource);
+
+  page.once('dialog', dialog => dialog.accept());
+  await file.setInputFiles(input);
+  await page.getByText('Loaded: duplicate-id.csv', { exact: true }).waitFor();
+  assert.equal(await page.locator('#replay-error').isVisible(), false);
+  assert.match(await page.locator('#crossing-cards [data-policy="naive"]').innerText(), /Discordance 6 \(data pair 6, case ID INSP-0007\)/);
+  await page.locator('#horizon').fill('7');
+  await page.getByRole('button', { name: 'Calculate design' }).click();
+  await page.locator('#export-design').filter({ hasText: '7 discordant pairs' }).waitFor();
+  assert.equal(await page.locator('#design-error').isVisible(), false);
+  assert.equal(await source.innerText(), 'Loaded: duplicate-id.csv');
 }
 
 async function checkPrecision(page) {

@@ -17,6 +17,21 @@ function sampleFile(t, data) {
   return file;
 }
 
+test('CLI rejects a repeated --alpha before applying the plan', () => {
+  const result = run('--example', '--horizon', '6', '--stride', '6', '--alpha', '0.05', '--alpha', '0.01');
+  assert.equal(result.status, 1, result.stdout);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /Option --alpha appears more than once\. Remove the duplicate and provide one value\./);
+});
+
+test('CLI rejects a repeated --pairs before choosing an input file', t => {
+  const input = sampleFile(t, 'a,b\n1,0\n');
+  const result = run('--horizon', '6', '--stride', '6', '--pairs', `${input}.missing`, `--pairs=${input}`);
+  assert.equal(result.status, 1, result.stdout);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /Option --pairs appears more than once\. Remove the duplicate and provide one value\./);
+});
+
 test('CLI flags apply to every row and a local replay does not change the exported design', t => {
   const input = sampleFile(t, 'a,b\n1,1\n1,0\n');
   const flags = ['--csv', '--horizon', '2', '--stride', '2', '--alpha', '0.5', '--alternative', '0.75'];
@@ -134,6 +149,22 @@ test('CLI names the paired file and locates invalid case_id CSV fields', t => {
     assert.ok(result.stderr.includes(JSON.stringify(input)), result.stderr);
     assert.match(result.stderr, message);
   }
+});
+
+test('CLI rejects duplicate case IDs unless reuse is confirmed', t => {
+  const input = sampleFile(t, 'a,b,case_id\r\n1,0,INSP-0007\r\n\r\n' + '1,0,"INSP-0007"\r\n'.repeat(5));
+  const flags = ['--horizon', '6', '--stride', '6', '--pairs', input];
+  const rejected = run(...flags);
+  assert.equal(rejected.status, 1, rejected.stdout);
+  assert.equal(rejected.stdout, '');
+  assert.ok(rejected.stderr.includes(JSON.stringify(input)), rejected.stderr);
+  assert.match(rejected.stderr, /Line 4, column 3 \(case_id\): duplicate case ID "INSP-0007".*line 2.*remove.*unique/i);
+  assert.match(rejected.stderr, /--allow-duplicate-case-ids/);
+
+  const confirmed = run(...flags, '--allow-duplicate-case-ids');
+  assert.equal(confirmed.status, 0, confirmed.stderr);
+  assert.match(confirmed.stdout, /Final look only +First rejects in favor of A at discordance 6 \(data pair 6, case_id "INSP-0007", 6 A wins and 0 B wins\)/);
+  assert.match(run('--allow-duplicate-case-ids').stderr, /--allow-duplicate-case-ids requires --pairs FILE/);
 });
 
 test('CLI rejects invalid UTF-8 with the file, line, and character column', t => {

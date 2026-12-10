@@ -28,6 +28,7 @@ test('loading the example replaces the plan and replay, and Undo restores the pr
   await state.apply('example', 'Crossing example', async () => example);
   assert.deepEqual(state.current, {
     audit: example.audit, replay: example.observed, csv: exampleCsv, source: 'Crossing example',
+    allowDuplicateCaseIds: false,
     selectedIndex: 4, pageIndex: 0, draft: { horizon: '10', stride: '2', alpha: '5', alternative: '60' },
     designError: null,
   });

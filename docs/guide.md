@@ -80,7 +80,7 @@ npx github:ByronLi0207/crosslook --horizon 10 --stride 2 --pairs examples/inspec
 Repeated peeking  First rejects in favor of A at discordance 6 (data pair 7, case_id "INSP-10427", 6 A wins and 0 B wins)
 ```
 
-Use `case_id,a,b` or `a,b,case_id` and fill in an ID for every pair. Quote IDs containing commas. The browser accepts the same files. For CSV output, replace the pipe with `--replay-csv > replay.csv`. The last column contains the case ID for each reached look and is blank at unreached looks.
+The browser accepts the same files. See [paired CSV rules](#work-with-your-own-pairs) for how to format IDs. For CSV output, replace the pipe with `--replay-csv > replay.csv`. The last column contains the case ID for each reached look and is blank at unreached looks.
 
 ## Plan with a case budget
 
@@ -153,7 +153,9 @@ npx github:ByronLi0207/crosslook --alternative 0.999999999999999999 --details
 
 ## Work with your own pairs
 
-Import a UTF-8 CSV with `a,b` in that order, and one pair per row in observation order. You can add `case_id` before `a` or after `b`. With this column, give every pair an ID. Keep leading zeros and quote IDs that contain commas. Header case and surrounding spaces are ignored. Remove unrelated columns before importing. The bundled four-row file includes all four outcomes. [Four-row example CSV](example-pairs.csv).
+Import a UTF-8 CSV with `a,b` in that order, and one pair per row in observation order. You can add `case_id` before `a` or after `b`. With this column, give each case a unique ID. Keep leading zeros and quote IDs that contain commas. Header case and surrounding spaces are ignored. Remove unrelated columns before importing. The bundled four-row file includes all four outcomes. [Four-row example CSV](example-pairs.csv).
+
+If an ID repeats, check the two reported lines and remove the duplicate row or give distinct cases distinct IDs. If distinct cases intentionally share an ID, pass `--allow-duplicate-case-ids` with `--pairs` or confirm that file in the browser. Every row then counts as a separate case.
 
 A discordance is a pair where A and B differ. Concordances remain in the original pair count. A look happens after a scheduled number of discordant pairs, and the horizon is always a scheduled look. The CLI summary gives discordant win counts and the first rejection by rule. The browser also shows the ordinary fixed-look p-value and e-value at each observed look, with inclusive cutoffs at first rejections. Both show the case ID at each first rejection when available, alongside the one-based data-pair index, which skips blank lines. CSV validation errors use physical file line numbers. If the file ends early, only observed looks receive replay statistics. Design choices made after seeing outcomes make the replay exploratory.
 
@@ -244,8 +246,6 @@ GitHub Actions runs the unit tests on Node 22 and 24, checks the installed CLI o
 
 ## Related tools
 
-| Tool | What it covers | Crosslook's scope |
-|---|---|---|
-| gsDesign 3.11.0 | [Binomial crossing with supplied boundaries](https://github.com/keaven/gsDesign/blob/v3.11.0/man/gsBinomialExact.Rd) and [group-sequential design](https://github.com/keaven/gsDesign/blob/v3.11.0/man/gsDesign.Rd) in R | Preset two-sided rules, a chart, and matched-pair replay. General clinical designs and arbitrary boundaries are outside scope. |
-| sequential-analysis 0.1.0 | [Sequential sign tests with paired input and other sequential procedures](https://pypi.org/project/sequential-analysis/0.1.0/#methods) in Python | A dependency-free browser comparison with exact null path counts and cutoff comparisons, rounded probability outputs, and per-look export for this paired binary model. |
-| @elastic/statistics 0.0.4 | [Fixed-look exact, mid-p, and asymptotic McNemar tests](https://unpkg.com/@elastic/statistics%400.0.4/README.md) | Order-preserving replay and optional-stopping audits. Mid-p and asymptotic variants are outside scope. |
+- Use gsDesign in R to [calculate exact binomial crossing probabilities](https://github.com/keaven/gsDesign/blob/v3.11.0/man/gsBinomialExact.Rd) or [set group-sequential boundaries](https://github.com/keaven/gsDesign/blob/v3.11.0/man/gsDesign.Rd).
+- Use [sequential-analysis](https://pypi.org/project/sequential-analysis/0.1.0/#methods) for sequential sign tests in Python.
+- Use [@elastic/statistics](https://unpkg.com/@elastic/statistics%400.0.4/README.md) for fixed-look exact, mid-p, or asymptotic McNemar tests.
