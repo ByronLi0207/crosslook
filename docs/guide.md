@@ -39,6 +39,7 @@ Use --csv > design.csv to save the cutoffs for each look.
 
 Local replay: 14 pairs, 12 discordant, 10 within the plan, 5 scheduled looks reached.
 Discordant wins in the file: 8 A, 4 B. Discordant wins within the plan: 6 A, 4 B.
+Success rates in the file: A 64.29%, B 35.71%. A minus B: 28.57 percentage points.
 Final look only   No rejection at observed looks
 Repeated peeking  First rejects in favor of A at discordance 6 (data pair 7, 6 A wins and 0 B wins)
 Alpha spending    No rejection at observed looks
@@ -67,6 +68,8 @@ npm run demo -- --horizon 10 --stride 2 --pairs docs/replay-pairs.csv
 ```
 
 Repeated peeking first rejects in favor of A at discordance 6, data pair 7, with six discordances favoring A. A monitor following that rule would stop there. The other three rules reach the end of the 10-discordance window without rejecting. The remaining looks in the window are retrospective for repeated peeking. Among discordances, the window has six A wins and four B wins. The full file has eight A wins and four B wins.
+
+The success rates use every pair in the file, including pairs where both systems succeed or both fail. The percentage-point difference uses the original counts before rounding.
 
 ## Replay with case IDs
 

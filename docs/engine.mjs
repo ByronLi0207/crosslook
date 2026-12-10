@@ -502,6 +502,7 @@ export function replay(pairs, result) {
   const firstCrossings = Object.fromEntries(POLICY_NAMES.map(name => [name, null]));
   const rows = [];
   let aWins = 0;
+  let jointSuccesses = 0;
   let discordant = 0;
   let monitoredAWins = 0;
   let hasCaseIds = false;
@@ -518,7 +519,10 @@ export function replay(pairs, result) {
       }
       hasCaseIds = true;
     }
-    if (a === b) continue;
+    if (a === b) {
+      jointSuccesses += a;
+      continue;
+    }
     discordant++;
     aWins += a;
     if (discordant <= config.horizon) monitoredAWins += a;
@@ -546,6 +550,7 @@ export function replay(pairs, result) {
   return {
     pairCount: pairs.length,
     concordant: pairs.length - discordant,
+    jointSuccesses,
     discordant,
     aWins,
     bWins: discordant - aWins,

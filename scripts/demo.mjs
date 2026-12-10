@@ -193,11 +193,20 @@ function printDesign(result) {
 }
 
 function printReplay(observed, horizon, synthetic) {
-  const { aWins, bWins, discordant, firstCrossings, monitored, monitoredAWins, monitoredBWins, pairCount, rows } = observed;
+  const {
+    aWins, bWins, discordant, firstCrossings, jointSuccesses,
+    monitored, monitoredAWins, monitoredBWins, pairCount, rows,
+  } = observed;
   const source = synthetic ? 'Synthetic' : 'Local';
   const lookLabel = rows.length === 1 ? 'scheduled look' : 'scheduled looks';
   console.log(`${source} replay: ${pairCount} pairs, ${discordant} discordant, ${monitored} within the plan, ${rows.length} ${lookLabel} reached.`);
   console.log(`Discordant wins in the file: ${aWins} A, ${bWins} B. Discordant wins within the plan: ${monitoredAWins} A, ${monitoredBWins} B.`);
+  if (!synthetic) {
+    const aRate = formatProbability((jointSuccesses + aWins) / pairCount);
+    const bRate = formatProbability((jointSuccesses + bWins) / pairCount);
+    const difference = (100 * (aWins - bWins) / pairCount).toFixed(2);
+    console.log(`Success rates in the file: A ${aRate}, B ${bRate}. A minus B: ${difference} percentage points.`);
+  }
   for (const [key, label] of Object.entries(POLICY_LABELS)) {
     const crossing = firstCrossings[key];
     let status = noCrossingStatus(key, rows.length, monitored === horizon);

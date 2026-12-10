@@ -260,6 +260,14 @@ test('CLI replay numbers data pairs across blank lines and distinguishes A/B tot
   assert.match(result.stdout, /--replay-csv > replay\.csv/);
 });
 
+test('CLI reports success rates and their difference across all pairs beyond the replay horizon', () => {
+  const input = fileURLToPath(new URL('../examples/battery-pairs.csv', import.meta.url));
+  const result = run('--horizon', '25', '--stride', '25', '--pairs', input);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /691 pairs, 493 discordant, 25 within the plan/);
+  assert.match(result.stdout, /^Success rates in the file: A 25\.33%, B 91\.46%\. A minus B: -66\.14 percentage points\.$/m);
+});
+
 test('CLI replay can report a crossing in favor of B and rejects two input sources', t => {
   const input = sampleFile(t, 'a,b\n' + '0,1\n'.repeat(6));
   const result = run('--horizon', '6', '--pairs', input);

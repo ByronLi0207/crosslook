@@ -42,6 +42,7 @@ cd crosslook
 | Plan with a case budget | `npx github:ByronLi0207/crosslook plan --pilot-discordance 0.4 --paired-lift 0.08 --case-cap 250` | [Plan a budget](docs/guide.md#plan-with-a-case-budget) |
 | Save the cutoffs for each look | `npx github:ByronLi0207/crosslook plan --pilot-discordance 0.4 --paired-lift 0.08 --case-cap 250 --csv > design.csv` | [Plan a budget](docs/guide.md#plan-with-a-case-budget) |
 | Replay cases with IDs | `npx github:ByronLi0207/crosslook --horizon 10 --stride 2 --pairs examples/inspection-cases.csv` | [Replay with case IDs](docs/guide.md#replay-with-case-ids) |
+| Replay NOAA water levels | `npx github:ByronLi0207/crosslook --horizon 493 --stride 25 --pairs battery-pairs.csv` | [The Battery case](docs/case-battery.md) |
 | Save the observed looks | `npx github:ByronLi0207/crosslook --example --replay-csv > replay.csv` | [Export a replay](docs/guide.md#export-a-design-or-a-replay) |
 | Open the browser preview | `npm start` | [Quick start](docs/guide.md#quick-start) |
 
