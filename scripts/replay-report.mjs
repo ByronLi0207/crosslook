@@ -26,19 +26,22 @@ export function reportOptions(values) {
     score: scoreDefinition.trim(), allowDuplicates: Boolean(allowDuplicates) };
 }
 
-const headings = ['Summary', 'Parts or cases', 'Case ID at crossing', 'Disagreements', 'A successes',
+const csvHeadings = ['Summary', 'Parts or cases', 'Case ID at crossing', 'Disagreements', 'A successes',
   'A success rate (%)', 'B successes', 'B success rate (%)', 'A minus B (percentage points)'];
 
 function snapshot(label, count, caseId, disagreements, a, b) {
   const percent = total => (100 * total / count).toFixed(2);
-  return [label, count, caseId, disagreements, a, percent(a), b, percent(b), percent(a - b)];
+  return { label, count, caseId, disagreements, a, aRate: percent(a), b, bRate: percent(b), difference: percent(a - b) };
 }
 
-function formatCsv(rows, metadata) {
+function csvSnapshot({ label, count, caseId, disagreements, a, aRate, b, bRate, difference }) {
+  return [label, count, caseId, disagreements, a, aRate, b, bRate, difference];
+}
+
+function formatCsv(columns, rows) {
   const field = value => /[",\r\n]|^\s|\s$/.test(value) ? `"${String(value).replaceAll('"', '""')}"` : value;
-  const header = [...headings, ...metadata.map(([name]) => name)];
-  const body = rows.map(({ summary, details }) => [...summary, ...details]);
-  return '\uFEFF' + [header, ...body].map(row => row.map(field).join(',')).join('\r\n') + '\r\n';
+  const populated = columns.map((_, i) => rows.some(row => row[i] !== ''));
+  return '\uFEFF' + [columns, ...rows].map(row => row.filter((_, i) => populated[i]).map(field).join(',')).join('\r\n') + '\r\n';
 }
 
 function markdownTable(columns, rows) {
@@ -60,46 +63,48 @@ export async function writeReplayReport(options, design, observed, pairs) {
   const runDetails = [
     ['Crosslook version', version], ['Input file', source], ['Rule', ruleName],
     ['A version', aName], ['B version', bName], ['Score of 1', score],
-    ['False-positive target (%)', scaleDecimal(alpha, 2)], ['Alternative A win rate (%)', scaleDecimal(alternative, 2)],
+    ['False-positive target (%)', scaleDecimal(alpha, 2)],
   ];
-  const metadata = [['Conclusion', conclusion], ...runDetails,
-    ['Check every (disagreements)', stride], ['Final check (disagreements)', horizon],
-    ['Scheduled checks reached', observed.rows.length], ['Scheduled checks planned', looks.length],
-  ];
-  const settings = metadata.map(([, value]) => value);
-  const rows = [];
-  let boundary;
+  const full = snapshot('Full file', pairCount, '', discordant, jointSuccesses + aWins, jointSuccesses + bWins);
+  const lookIndex = crossing ? looks.indexOf(crossing.n) : -1;
+  const boundary = design.policies[rule].rows[lookIndex];
+  let first;
   if (crossing) {
-    boundary = design.policies[rule].rows[looks.indexOf(crossing.n)];
     let a = 0;
     let b = 0;
     for (let i = 0; i < crossing.pairIndex; i++) {
       a += pairs[i][0];
       b += pairs[i][1];
     }
-    rows.push({
-      summary: snapshot('First crossing', crossing.pairIndex, crossing.caseId ?? 'No case ID in input', crossing.n, a, b),
-      details: [...settings, crossing.aWins, boundary.lower, boundary.upper, allowDuplicates],
-    });
+    first = snapshot('First crossing', crossing.pairIndex, crossing.caseId ?? '', crossing.n, a, b);
   }
-  rows.push({
-    summary: snapshot('Full file', pairCount, '', discordant, jointSuccesses + aWins, jointSuccesses + bWins),
-    details: [...settings, '', '', '', allowDuplicates],
-  });
   let content;
   if (format === '.csv') {
-    content = formatCsv(rows, [...metadata, ['A wins at crossing'], ['Lower crossing cutoff (A wins)'],
-      ['Upper crossing cutoff (A wins)'], ['Repeated case IDs allowed']]);
+    const metadata = [['Conclusion', conclusion], ...runDetails, ['Alternative A win rate (%)', scaleDecimal(alternative, 2)],
+      ['Check every (disagreements)', stride], ['Final check (disagreements)', horizon],
+      ['Scheduled checks reached', observed.rows.length], ['Scheduled checks planned', looks.length]];
+    if (allowDuplicates) metadata.push(['Repeated case IDs allowed', true]);
+    const crossingHeadings = ['A wins at crossing', 'Lower crossing cutoff (A wins)', 'Upper crossing cutoff (A wins)'];
+    const rows = [[...csvSnapshot(full), ...metadata.map(([, value]) => value), ...crossingHeadings.map(() => '')]];
+    if (first) rows.unshift([...csvSnapshot(first), ...metadata.map(() => ''), crossing.aWins, boundary.lower, boundary.upper]);
+    content = formatCsv([...csvHeadings, ...metadata.map(([name]) => name), ...crossingHeadings], rows);
   } else {
     const plan = [...runDetails,
       ['Planned checks', `Every ${stride} disagreements through ${horizon}, including the final check`],
-      ['Scheduled checks reached', `${observed.rows.length} of ${looks.length}`]];
+      ['Checks observed in full file', `${observed.rows.length} of ${looks.length}`]];
     if (allowDuplicates) plan.push(['Repeated case IDs allowed', 'Yes']);
-    const cutoff = crossing ? `A won ${crossing.aWins} of ${crossing.n} disagreements at the first crossing. `
+    const hasCaseId = Boolean(first?.caseId);
+    const headings = ['Summary', 'Cases', ...(hasCaseId ? ['Case ID'] : []), 'Disagreements',
+      'A successes', 'B successes', 'A minus B (pp)'];
+    const rows = (first ? [first, full] : [full]).map(({ label, count, caseId, disagreements, a, aRate, b, bRate, difference }) =>
+      [label, count, ...(hasCaseId ? [caseId] : []), disagreements, `${a} (${aRate}%)`, `${b} (${bRate}%)`, difference]);
+    const cutoff = crossing ? `The first crossing was at check ${lookIndex + 1} of ${looks.length} planned. `
+      + `A won ${crossing.aWins} of ${crossing.n} disagreements at the first crossing. `
       + `The cutoff was A wins at most ${boundary.lower} or at least ${boundary.upper} of the ${crossing.n} disagreements.` : '';
     content = ['# Paired replay report', conclusion, markdownTable(['Run details', 'Value'], plan),
-      markdownTable(headings, rows.map(row => row.summary)), cutoff,
-      'Full-file rates describe all input cases. Use the rule and check schedule chosen before seeing outcomes.']
+      markdownTable(headings, rows), first && !hasCaseId ? 'The input has no case IDs.' : '', cutoff,
+      'Rates use the case count in each row. Differences are in percentage points. The full file includes cases after a crossing. '
+      + 'Use the rule and check schedule chosen before seeing outcomes.']
       .filter(Boolean).join('\n\n') + '\n';
   }
   try {

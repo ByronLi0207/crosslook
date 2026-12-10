@@ -87,9 +87,9 @@ The browser accepts the same files. See [paired CSV rules](#work-with-your-own-p
 
 ## Archive a paired replay
 
-Save the first crossing for the rule you chose in advance, along with the applied plan and full-file results. Start with your ordered `pairs.csv` and include the original `case_id` for each case. Use `--rule fixed`, `--rule naive`, `--rule spending`, or `--rule anytime` to select the rule. Use `--score-definition` to record what a score of 1 means, including any threshold and units.
+From the repository root, run the first command below to make `pairs.csv` from the bundled inspection export. The report saves the first crossing for the rule you chose in advance, along with the plan and full-file results. For your own ordered pairs, include the original `case_id` for each case. Use `--rule fixed`, `--rule naive`, `--rule spending`, or `--rule anytime` to select the rule. Use `--score-definition` to record what a score of 1 means, including any threshold and units.
 
-The [synthetic burr inspection export](../examples/vision-burr-inspection.csv) has 48 stamped parts. The template scores both vision versions against the metrology call. A reading of 80 µm or higher rejects a part. A is v2.8 and B is v2.7. Run from the repository root.
+The [synthetic burr inspection export](../examples/vision-burr-inspection.csv) has 48 stamped parts. The template scores both vision versions against the metrology call. A reading of 80 µm or higher rejects a part. A is v2.8 and B is v2.7.
 
 ```sh
 node scripts/vision-pairs.mjs examples/vision-burr-inspection.csv --threshold-um 80 --output pairs.csv
@@ -105,14 +105,16 @@ Alpha spending: First crossing favors A at data pair 30.
 Wrote report to handoff.md
 ```
 
-The report records the Crosslook version, both vision versions, and all three planned checks. Its two rows use different denominators.
+The first crossing was at check 2 of 3 planned. The full file reached all three checks. Rates use the case count in each row. Differences are in percentage points.
 
-| Summary | Parts or cases | Case ID at crossing | Disagreements | A successes | A success rate (%) | B successes | B success rate (%) | A minus B (percentage points) |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| First crossing | 30 | BRK-41030 | 10 | 27 | 90.00 | 17 | 56.67 | 33.33 |
-| Full file | 48 |  | 15 | 41 | 85.42 | 32 | 66.67 | 18.75 |
+| Summary | Cases | Case ID | Disagreements | A successes | B successes | A minus B (pp) |
+| --- | --- | --- | --- | --- | --- | --- |
+| First crossing | 30 | BRK-41030 | 10 | 27 (90.00%) | 17 (56.67%) | 33.33 |
+| Full file | 48 |  | 15 | 41 (85.42%) | 32 (66.67%) | 18.75 |
 
-Use `--report handoff.csv` for the same summary in a spreadsheet. Each command writes one new file. For numeric or date-like IDs, import the ID column as text in Excel to keep the original characters. The full-file row describes all cases, including those after the first crossing.
+Use `--report handoff.csv` for the same summary in a spreadsheet. The `Full file` row holds the run settings and includes cases after the first crossing. Columns with no values are omitted. Import numeric or date-like IDs as text to keep the original characters. Each run writes one new file.
+
+For the archive, add the raw file name `vision-burr-inspection.csv`, the paired input checksum from `shasum -a 256 pairs.csv`, the Git SHA from `git rev-parse HEAD` in a clean checkout, and the replay command to `handoff.md`.
 
 The conversion template reads `qa_completed_utc`, `serial_no`, `metrology_burr_um`, `vision_v27_burr_um`, and `vision_v28_burr_um`. Header case and spaces are accepted. Quote readings with thousands separators and use a decimal point. The template skips blank lines and sorts by QA completion time. Use ISO timestamps, `YYYY-MM-DD`, or `M/D/YYYY` with optional 24-hour time. Times without an offset are UTC. Ties keep input order.
 

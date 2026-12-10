@@ -28,11 +28,11 @@ test('Markdown report gives the stopping snapshot and the full batch separately'
   const { directory, args } = batch(t, prefix + endOfBatch);
   const output = join(directory, 'handoff.md');
   const result = run(...args, ...names, '--rule', 'spending', '--report', output,
-    '--score-definition', 'Correct call at 80 µm');
+    '--score-definition', 'Correct call at 80 µm', '--alternative', '0.8');
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(result.stdout.trimEnd().split('\n'), [
+  assert.deepEqual(result.stdout.replaceAll('\\', '/').trimEnd().split(/\r?\n/), [
     'Alpha spending: First crossing favors A at data pair 12.',
-    `Wrote report to ${output}`,
+    `Wrote report to ${output.replaceAll('\\', '/')}`,
   ]);
   const report = readFileSync(output, 'utf8');
   assert.ok(report.startsWith('# Paired replay report\n\nFirst crossing favors A at data pair 12.\n'));
@@ -42,18 +42,20 @@ test('Markdown report gives the stopping snapshot and the full batch separately'
   assert.ok(report.includes('| A version | Vision v2.8 |'));
   assert.ok(report.includes('| B version | Vision v2.7 |'));
   assert.ok(report.includes('| Planned checks | Every 4 disagreements through 12, including the final check |'));
-  assert.ok(report.includes('| Scheduled checks reached | 2 of 3 |'));
+  assert.ok(report.includes('| Checks observed in full file | 2 of 3 |'));
   assert.ok(report.includes('| False-positive target (%) | 5 |'));
-  assert.ok(report.includes('| First crossing | 12 | BRK-012, "north" \\| 0007 | 8 | 11 | 91.67 | 3 | 25.00 | 66.67 |'));
+  assert.ok(!report.includes('Alternative A win rate'));
+  assert.ok(report.includes('| First crossing | 12 | BRK-012, "north" \\| 0007 | 8 | 11 (91.67%) | 3 (25.00%) | 66.67 |'));
   // At look 4, even two unanimous tails cost 2/16, above 0.05*4/12.
   // At look 8 the unanimous tails cost 2/256 and including 7-1 costs 18/256.
   assert.ok(report.includes('A wins at most 0 or at least 8 of the 8 disagreements.'));
+  assert.ok(report.includes('The first crossing was at check 2 of 3 planned.'));
   // Counting the three trailing outcomes adds one correct A and two correct B calls.
-  assert.ok(report.includes('| Full file | 15 |  | 9 | 12 | 80.00 | 5 | 33.33 | 46.67 |'));
+  assert.ok(report.includes('| Full file | 15 |  | 9 | 12 (80.00%) | 5 (33.33%) | 46.67 |'));
   assert.ok(!report.includes(directory));
 });
 
-test('CSV report has stable headings, explicit units and an unchanged quoted case ID', t => {
+test('CSV report keeps explicit units and an unchanged quoted case ID, with run details once', t => {
   const { directory, args } = batch(t, prefix + endOfBatch);
   const output = join(directory, 'handoff.csv');
   const result = run(...args, ...names, '--rule', 'spending', '--report', output,
@@ -62,10 +64,10 @@ test('CSV report has stable headings, explicit units and an unchanged quoted cas
   const csv = readFileSync(output, 'utf8');
   assert.equal(csv.charCodeAt(0), 0xFEFF);
   const [header, first, full, end] = csv.slice(1).split('\r\n');
-  assert.equal(header, 'Summary,Parts or cases,Case ID at crossing,Disagreements,A successes,A success rate (%),B successes,B success rate (%),A minus B (percentage points),Conclusion,Crosslook version,Input file,Rule,A version,B version,Score of 1,False-positive target (%),Alternative A win rate (%),Check every (disagreements),Final check (disagreements),Scheduled checks reached,Scheduled checks planned,A wins at crossing,Lower crossing cutoff (A wins),Upper crossing cutoff (A wins),Repeated case IDs allowed');
-  assert.ok(first.startsWith('First crossing,12,"BRK-012, ""north"" | 0007",8,11,91.67,3,25.00,66.67,'));
-  assert.ok(first.includes(',Correct call at 80 µm,5,60,4,12,2,3,8,0,8,false'));
-  assert.ok(full.startsWith('Full file,15,,9,12,80.00,5,33.33,46.67,'));
+  assert.equal(header, 'Summary,Parts or cases,Case ID at crossing,Disagreements,A successes,A success rate (%),B successes,B success rate (%),A minus B (percentage points),Conclusion,Crosslook version,Input file,Rule,A version,B version,Score of 1,False-positive target (%),Alternative A win rate (%),Check every (disagreements),Final check (disagreements),Scheduled checks reached,Scheduled checks planned,A wins at crossing,Lower crossing cutoff (A wins),Upper crossing cutoff (A wins)');
+  assert.equal(first, ['First crossing,12,"BRK-012, ""north"" | 0007",8,11,91.67,3,25.00,66.67',
+    ...Array(13).fill(''), '8,0,8'].join(','));
+  assert.equal(full, `Full file,15,,9,12,80.00,5,33.33,46.67,First crossing favors A at data pair 12.,${version},pairs.csv,Alpha spending,Vision v2.8,Vision v2.7,Correct call at 80 µm,5,60,4,12,2,3,,,`);
   assert.equal(end, '');
 });
 
@@ -77,7 +79,8 @@ test('report follows the rule selected in advance and can report an unreached fi
   assert.match(result.stdout, /^Final look only: Final look not reached\./);
   const report = readFileSync(output, 'utf8');
   assert.ok(!report.includes('| First crossing |'));
-  assert.ok(report.includes('| Full file | 15 |  | 9 |'));
+  assert.ok(report.includes('| Full file | 15 | 9 |'));
+  assert.ok(!report.includes('Case ID'));
   assert.ok(report.includes('| Score of 1 | Success as coded in the input |'));
 });
 
@@ -87,7 +90,25 @@ test('report can show a B-favoring crossing with an unavailable case ID', t => {
   const result = run(...args, ...names, '--rule', 'spending', '--report', output);
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /^Alpha spending: First crossing favors B at data pair 8\./);
-  assert.match(readFileSync(output, 'utf8'), /\| First crossing \| 8 \| No case ID in input \| 8 \| 0 \| 0\.00 \| 8 \| 100\.00 \| -100\.00 \|/);
+  const report = readFileSync(output, 'utf8');
+  assert.match(report, /\| First crossing \| 8 \| 8 \| 0 \(0\.00%\) \| 8 \(100\.00%\) \| -100\.00 \|/);
+  assert.match(report, /The input has no case IDs\./);
+});
+
+test('CSV report drops unused crossing fields and keeps an explicit duplicate ID opt-in', t => {
+  const { directory, args } = batch(t, prefix + endOfBatch);
+  const output = join(directory, 'final.csv');
+  const result = run(...args, ...names, '--rule', 'fixed', '--report', output, '--allow-duplicate-case-ids');
+  assert.equal(result.status, 0, result.stderr);
+  const [header, full] = readFileSync(output, 'utf8').slice(1).trimEnd().split('\r\n');
+  const columns = header.split(',');
+  assert.equal(columns.length, 22);
+  assert.ok(!columns.includes('Case ID at crossing'));
+  assert.ok(!columns.includes('A wins at crossing'));
+  assert.ok(!columns.some(column => column.includes('crossing cutoff')));
+  assert.equal(columns.at(-1), 'Repeated case IDs allowed');
+  assert.match(full, /^Full file,15,9,/);
+  assert.match(full, /,true$/);
 });
 
 test('report options require an explicit rule, names, file source and supported destination', t => {

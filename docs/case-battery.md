@@ -18,7 +18,7 @@ python3 - > battery-pairs.csv <<'PY'
 import csv
 from decimal import Decimal
 def levels(product):
-    with open(product + ".csv", encoding="utf-8", newline="") as f:
+    with open(product + ".csv", encoding="utf-8-sig", newline="") as f:
         return {t: Decimal(v) for t, v, *_ in csv.reader(f) if t.endswith(":00") and v.strip()}
 observed, tide, guidance = map(levels, ("hourly_height", "predictions", "ofs_water_level"))
 tol = Decimal("0.15")
