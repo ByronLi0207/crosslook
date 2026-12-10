@@ -10,6 +10,12 @@ The demo is a static site with no remote assets or services. For local use, clon
 npm start
 ```
 
+With the default port, the preview prints this address.
+
+```text
+Crosslook is available at http://127.0.0.1:4173/
+```
+
 Open the printed address to inspect the risk curve, load a paired CSV, and export the design or replay. The `docs/` folder also works on a static web server. [Risk curve screenshot](../assets/crosslook.png).
 
 If the default port is busy, run `PORT=0 npm start` and open the address it prints. You can also set `PORT` to a specific port. In the preview, select **Calculation details** under **Read the method** to find the method sections named in this guide.
@@ -71,19 +77,31 @@ Repeated peeking first rejects in favor of A at discordance 6, data pair 7, with
 
 The success rates use every pair in the file, including pairs where both systems succeed or both fail. The percentage-point difference uses the original counts before rounding.
 
+For a replay on public water-level records, see [The Battery case](case-battery.md).
+
 ## Replay with case IDs
 
-Run from the cloned repository root. The [synthetic inspection cases](../examples/inspection-cases.csv) compare two classifiers on the same images. This command shows the first rejections.
+Run from the cloned repository root. The [synthetic inspection cases](../examples/inspection-cases.csv) compare two classifiers on the same images.
 
 ```sh
-npx github:ByronLi0207/crosslook --horizon 10 --stride 2 --pairs examples/inspection-cases.csv | grep 'First rejects'
+node scripts/demo.mjs --horizon 10 --stride 2 --pairs examples/inspection-cases.csv
 ```
+
+The replay portion of the output shows which case first crossed a cutoff.
 
 ```text
+Local replay: 14 pairs, 12 discordant, 10 within the plan, 5 scheduled looks reached.
+Discordant wins in the file: 8 A, 4 B. Discordant wins within the plan: 6 A, 4 B.
+Success rates in the file: A 64.29%, B 35.71%. A minus B: 28.57 percentage points.
+Final look only   No rejection at observed looks
 Repeated peeking  First rejects in favor of A at discordance 6 (data pair 7, case_id "INSP-10427", 6 A wins and 0 B wins)
+Alpha spending    No rejection at observed looks
+Anytime-valid     No rejection at observed looks
+Choosing or changing the plan after seeing outcomes makes the replay exploratory.
+Use --replay-csv > replay.csv to save the observed looks and cutoffs.
 ```
 
-The browser accepts the same files. See [paired CSV rules](#work-with-your-own-pairs) for how to format IDs. For CSV output, replace the pipe with `--replay-csv > replay.csv`. The last column contains the case ID for each reached look and is blank at unreached looks.
+The browser accepts the same files. See [paired CSV rules](#work-with-your-own-pairs) for how to format IDs. Add `--replay-csv > replay.csv` to export the results. The last column contains the case ID for each reached look and is blank at unreached looks.
 
 ## Archive a paired replay
 
@@ -164,10 +182,10 @@ Copy the [column mapping](../examples/vision-mes-columns.json) for your own UTF-
 
 ## Plan with a case budget
 
-This example has 40% pilot disagreement, an eight-point accuracy gain, and a budget of 250 paired cases.
+This example has 40% pilot disagreement, an eight-point accuracy gain, and a budget of 250 paired cases. Run from the cloned repository root.
 
 ```sh
-npx github:ByronLi0207/crosslook plan --pilot-discordance 0.4 --paired-lift 0.08 --case-cap 250
+node scripts/demo.mjs plan --pilot-discordance 0.4 --paired-lift 0.08 --case-cap 250
 ```
 
 ```text
@@ -193,7 +211,22 @@ npm run demo -- plan --pilot-discordance 0.35 --paired-lift 0.07 \
   --case-cap 320 --horizon 100 --stride 5 --alpha 0.05
 ```
 
-Use `--csv` to export the cutoffs and crossing probabilities for each scheduled look. The CSV omits the case cap, the chance of reaching the horizon, and power by the cap. Run the budget comparison without `--csv` for those figures. From the repository root, run the script directly to save just the CSV data.
+### Save the cutoffs for each look
+
+Use `--csv` to export the cutoffs and crossing probabilities for each scheduled look. Run the 250-case plan from the repository root to save its cutoffs.
+
+```sh
+node scripts/demo.mjs plan --pilot-discordance 0.4 --paired-lift 0.08 --case-cap 250 --csv > design.csv
+```
+
+The export writes 400 data rows to `design.csv`. Here are the header and first row.
+
+```csv
+horizon,stride,alpha,alternative,policy,discordances,lower_a_wins,upper_a_wins,null_first,null_cumulative,alt_first,alt_cumulative,alt_first_a,alt_first_b,alt_cumulative_a,alt_cumulative_b,null_endpoint,alt_endpoint,alt_endpoint_a,alt_endpoint_b,fits_ceiling
+100,1,0.05,0.6,fixed,1,,,0,0,0,0,0,0,0,0,zero,zero,zero,zero,true
+```
+
+The CSV omits the case cap, the chance of reaching the horizon, and power by the cap. Run the budget comparison without `--csv` for those figures. To export cutoffs for the 320-case plan, use its settings.
 
 ```sh
 node scripts/demo.mjs plan --pilot-discordance 0.35 --paired-lift 0.07 \
@@ -214,7 +247,7 @@ To run the default numerical example from the repository root:
 npm run demo
 ```
 
-All four rules share a nominal 5% input. Repeated peeking applies it at every look. The rules attain different overall false-positive rates, so the power column compares the rules as configured.
+Compare the false-positive rates with the 5% target. Repeated peeking applies the ordinary cutoff at every look and raises the risk to 22.73%. The power column shows the chance of rejection when A wins 60% of the disagreements.
 
 | Policy | False-positive probability | Power at a 60% A-win rate |
 |---|---:|---:|
@@ -233,7 +266,9 @@ npx github:ByronLi0207/crosslook --alternative 0.999999999999999999 --details
 
 ## Work with your own pairs
 
-Import a UTF-8 CSV with `a,b` in that order, and one pair per row in observation order. You can add `case_id` before `a` or after `b`. With this column, give each case a unique ID. Keep leading zeros and quote IDs that contain commas. Header case and surrounding spaces are ignored. Remove unrelated columns before importing. The bundled four-row file includes all four outcomes. [Four-row example CSV](example-pairs.csv).
+Import a UTF-8 CSV with `a,b` in that order, and one pair per row in observation order. Give each system a score of 0 or 1 per case. You can add `case_id` before `a` or after `b`. With this column, give each case a unique ID. Keep leading zeros and quote IDs that contain commas. Header case and surrounding spaces are ignored. Remove unrelated columns before importing. The bundled four-row file includes all four outcomes. [Four-row example CSV](example-pairs.csv).
+
+For cumulative arm counts, see [Simulate an unpaired A/B plan](#simulate-an-unpaired-ab-plan).
 
 If an ID repeats, check the two reported lines and remove the duplicate row or give distinct cases distinct IDs. If distinct cases intentionally share an ID, pass `--allow-duplicate-case-ids` with `--pairs` or confirm that file in the browser. Every row then counts as a separate case.
 
@@ -259,7 +294,20 @@ Pass `--pairs` followed by a local filename to replay your own ordered cases. Ru
 
 ## Export a design or a replay
 
-Download design CSV exports one row per rule and scheduled look. Generate the default design in a terminal with `node scripts/demo.mjs --csv > design.csv`. See **CSV columns** on the method page.
+Download design CSV exports one row per rule and scheduled look. Generate the default design in a terminal with `node scripts/demo.mjs --csv > design.csv`. See [how to save cutoffs for a case budget](#save-the-cutoffs-for-each-look) or **CSV columns** on the method page.
+
+From the repository root, export the built-in replay to a CSV file.
+
+```sh
+node scripts/demo.mjs --example --replay-csv > replay.csv
+```
+
+The export writes 400 data rows to `replay.csv`. Here are the header and first row.
+
+```csv
+horizon,stride,alpha,alternative,policy,discordances,look_reached,data_pair_index,a_wins,fixed_look_p_value,e_value,lower_a_wins,upper_a_wins,first_crossing
+100,1,0.05,0.6,fixed,1,true,2,1,1,1,,,false
+```
 
 Download replay CSV adds the observed statistics to the applied schedule and cutoffs. If the input has `case_id`, the replay CSV adds that column with the ID of the pair that reached each look. Unreached looks have a blank ID. Export the crossing example from the terminal with this command.
 
@@ -303,7 +351,7 @@ Set `--trials` to change the number of simulations per scenario and `--alpha` to
 - Linear alpha spending. The engine selects symmetric boundaries while keeping the cumulative null probability at or below the proportion of the budget allocated through each look. The plan fixes both the horizon and the look schedule.
 - Anytime-valid e-process. A uniform beta mixture of Bernoulli likelihood ratios starts at 1 and rejects at an e-value of at least `1 / alpha`. The comparison chart samples it on the same look schedule.
 
-The null requires the A/B sign of each discordance to be fair conditional on the preceding history. The alternative uses independent signs with a constant A-win probability among discordances. This probability is distinct from the marginal success rate or absolute lift. The tool covers one matched endpoint with two-sided rules, a horizon of up to 1,000 discordances, and up to 100,000 input rows and 4 MiB per browser import. The browser accepts alpha values from 1% through 20%. Design inputs should be fixed before examining data. For the paired rules, independent-arm tests, clustered dependence, unblinded reordering, missing pair outcomes, and multiplicity across endpoints require other methods.
+The null requires the A/B sign of each discordance to be fair conditional on the preceding history. The alternative uses independent signs with a constant A-win probability among discordances. This probability is distinct from the marginal success rate or absolute lift. The tool covers one matched endpoint with two-sided rules. The CLI and browser accept a paired horizon of up to 1,000 discordances and up to 100,000 CSV input rows and 4 MiB per file. The browser accepts alpha values from 1% through 20%. Design inputs should be fixed before examining data. For the paired rules, independent-arm tests, clustered dependence, unblinded reordering, missing pair outcomes, and multiplicity across endpoints require other methods.
 
 ## Validation
 
