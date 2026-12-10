@@ -77,42 +77,66 @@ test('signoff Markdown puts the time-ordered crossing next to hand-counted error
     '| Press-08 | Night | 0 / 1 | 1 / 1 | 1 / 2 | 2 / 2 |',
     '| Press-08 | Day | 0 / 0 | 0 / 0 | 0 / 1 | 0 / 1 |',
   ]) assert.ok(report.includes(line), line);
-  assert.match(report, /0008, part&#124;&lt;X&gt; .*\| Press-07 \| Night \| LOT,03 \| 00042 \| Missed reject \| B \|/);
-  assert.ok(report.includes('| P-11 | Press-07 | Day | LOT-02 | ITEM-1 | Missed reject | A and B |'));
-  assert.ok(report.includes('| P-12 | Press-08 | Night | LOT-01 | ITEM-2 | False reject | A and B |'));
+  assert.match(report, /0008, part&#124;&lt;X&gt; .*\| Press-07 \| Night \| LOT,03 \| 00042 \| Missed reject \| B \| 1250\.5 \/ 100 \/ 79 \|/);
+  assert.ok(report.includes('| P-11 | Press-07 | Day | LOT-02 | ITEM-1 | Missed reject | A and B | 80 / 79 / 79 |'));
+  assert.ok(report.includes('| P-12 | Press-08 | Night | LOT-01 | ITEM-2 | False reject | A and B | 10 / 88 / 88 |'));
   assert.ok(!report.includes('| P-13 |'));
   assert.deepEqual(readdirSync(paths.directory).sort(), ['columns.json', 'mes.csv', 'signoff.md']);
 });
 
-test('signoff CSV gives separate counts and denominators with original trace keys', t => {
+test('signoff CSV separates counts and denominators from parts with trace keys and readings', t => {
   const paths = files(t);
   const output = join(paths.directory, 'signoff.csv');
+  const parts = join(paths.directory, 'signoff-parts.csv');
   const result = run(paths, output, ...signoff);
   assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.stdout.trimEnd().replaceAll('\\', '/').split(/\r?\n/).slice(1), [
+    `Wrote ${output.replaceAll('\\', '/')}`, `Wrote ${parts.replaceAll('\\', '/')}`,
+  ]);
   const csv = readFileSync(output, 'utf8');
   assert.equal(csv.charCodeAt(0), 0xFEFF);
   const [header, ...lines] = csv.slice(1).trimEnd().split('\r\n');
-  assert.equal(header, 'Row,Line,Shift,Part ID,Lot,Item,Result,Vision,Reference rejects,A missed rejects,B missed rejects,Reference passes,A false rejects,B false rejects');
-  const replay = lines.findIndex(line => line.startsWith('Replay,'));
-  assert.ok(replay >= 0 && replay < lines.findIndex(line => line.startsWith('Full file,')));
-  assert.match(lines[replay], /" 0008, part\|<X> ","LOT,03",00042,/);
-  const full = lines.find(line => line.startsWith('Full file,'));
-  assert.deepEqual(full?.split(',').slice(8), ['6', '2', '5', '7', '2', '5']);
-  const night = lines.find(line => line.startsWith('Group,Press-07,Night,'));
-  assert.deepEqual(night?.split(',').slice(8), ['3', '1', '2', '3', '1', '2']);
-  assert.ok(lines.some(line => line.startsWith('Part,Press-07,Night," 0008, part|<X> ","LOT,03",00042,Missed reject,B,')));
-  assert.ok(lines.some(line => line.startsWith('Part,Press-07,Day,P-11,LOT-02,ITEM-1,Missed reject,A and B,')));
+  assert.equal(header, 'Line,Shift,Reference rejects,A missed rejects,B missed rejects,Reference passes,A false rejects,B false rejects');
+  assert.deepEqual(lines, [
+    'Full file,,6,2,5,7,2,5',
+    'Press-07,Night,3,1,2,3,1,2',
+    'Press-07,Day,2,1,2,1,0,1',
+    'Press-08,Night,1,0,1,2,1,2',
+    'Press-08,Day,0,0,0,1,0,0',
+  ]);
+  const detail = readFileSync(parts, 'utf8');
+  assert.equal(detail.charCodeAt(0), 0xFEFF);
+  const [detailHeader, ...detailRows] = detail.slice(1).trimEnd().split('\r\n');
+  assert.equal(detailHeader, 'Part ID,Line,Shift,Lot,Item,Error,Vision,Readings (reference / A / B in µm)');
+  assert.equal(detailRows.length, 12);
+  assert.ok(detailRows.includes('" 0008, part|<X> ",Press-07,Night,"LOT,03",00042,Missed reject,B,1250.5 / 100 / 79'));
+  assert.ok(detailRows.includes('P-11,Press-07,Day,LOT-02,ITEM-1,Missed reject,A and B,80 / 79 / 79'));
 });
 
-test('signoff CSV omits entirely unused detail columns', t => {
+test('signoff CSV omits the parts file when there are no errors', t => {
   const paths = files(t, [headers, rows.at(-1)].join('\n'));
   const output = join(paths.directory, 'no-errors.csv');
   const result = run(paths, output, ...signoff);
   assert.equal(result.status, 0, result.stderr);
-  const [header, ...lines] = readFileSync(output, 'utf8').slice(1).trimEnd().split('\r\n');
-  for (const name of ['Part ID', 'Lot', 'Item', 'Vision']) assert.ok(!header.split(',').includes(name), name);
-  assert.ok(lines.some(line => line.startsWith('Group,Press-08,Day,')));
-  assert.ok(!lines.some(line => line.startsWith('Part,')));
+  assert.match(readFileSync(output, 'utf8'), /\r\nPress-08,Day,0,0,0,1,0,0\r\n$/);
+  assert.deepEqual(readdirSync(paths.directory).sort(), ['columns.json', 'mes.csv', 'no-errors.csv']);
+});
+
+test('signoff parts CSV omits unused trace columns and never overwrites an existing companion', t => {
+  const paths = files(t, inspections, Object.fromEntries(Object.entries(columns).filter(([key]) => !['lot', 'item'].includes(key))));
+  const output = join(paths.directory, 'check.csv');
+  const parts = join(paths.directory, 'check-parts.csv');
+  writeFileSync(parts, 'Keep this list.');
+  const collision = run(paths, output, ...signoff);
+  assert.equal(collision.status, 1, collision.stdout);
+  assert.match(collision.stderr, /check-parts\.csv.*already exists/);
+  assert.equal(readFileSync(parts, 'utf8'), 'Keep this list.');
+  assert.deepEqual(readdirSync(paths.directory).sort(), ['check-parts.csv', 'columns.json', 'mes.csv']);
+
+  rmSync(parts);
+  const result = run(paths, output, ...signoff);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(readFileSync(parts, 'utf8'), /^\uFEFFPart ID,Line,Shift,Error,Vision,Readings \(reference \/ A \/ B in µm\)\r\n/);
 });
 
 test('a smaller false-positive target changes the crossing and leaves quality counts intact', t => {
@@ -153,7 +177,7 @@ test('the inspection template can also be used for a grouped report without a ma
   const report = readFileSync(output, 'utf8');
   assert.match(report, /Final look not reached\./);
   assert.ok(report.includes('| Press-01 | Day | 1 / 1 | 0 / 1 | 0 / 0 | 0 / 0 |'));
-  assert.ok(report.includes('| T-01 | Press-01 | Day | LOT-01 | ITEM-1 | Missed reject | A |'));
+  assert.ok(report.includes('| T-01 | Press-01 | Day | LOT-01 | ITEM-1 | Missed reject | A | 80 / 79 / 80 |'));
   assert.doesNotMatch(report, /Column mapping/);
 });
 

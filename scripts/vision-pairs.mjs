@@ -22,6 +22,7 @@ Use --mapping to name your time, part, reference, a, and b CSV headers in a JSON
 For a sign-off report use --grouped with line and shift columns and these options:
   --a-name <name> --b-name <name> --rule <fixed|naive|spending|anytime> --horizon <n> --stride <n> [--alpha <decimal>]
 Add lot and item to the mapping to keep those keys. The false-positive target defaults to 0.05.
+With --grouped and a .csv output, errors go in a separate -parts.csv file.
 Choose a new .csv output path, or a new .md path with --errors or --grouped.`;
 
 function headerKey(value) {
@@ -266,7 +267,8 @@ async function signoffFile({ parts, pairs, threshold, input, mapping, values, de
     countErrors(full, part);
     if (!aCorrect || !bCorrect) {
       const vision = aCorrect ? 'B' : bCorrect ? 'A' : 'A and B';
-      errors.push({ ...part, result: part.reject ? 'Missed reject' : 'False reject', vision });
+      errors.push({ ...part, result: part.reject ? 'Missed reject' : 'False reject', vision,
+        readings: [part.reference, part.a, part.b].join(' / ') });
     }
   }
 
@@ -275,13 +277,32 @@ async function signoffFile({ parts, pairs, threshold, input, mapping, values, de
   const observed = replay(pairs, design);
   const crossing = observed.firstCrossings[rule];
   const vision = crossing && (crossing.aWins * 2 > crossing.n ? 'A' : 'B');
-  const crossingPart = crossing && parts[crossing.pairIndex - 1];
   const status = crossing ? `First crossing favors ${vision} at data pair ${crossing.pairIndex}.`
     : `${noCrossingStatus(rule, observed.rows.length, observed.monitored === horizon)}.`;
-  const replayDetail = crossing ? `${status} Check ${looks.indexOf(crossing.n) + 1} of ${looks.length} planned. `
-    + `A won ${crossing.aWins} of ${crossing.n} disagreements at the crossing.` : status;
   const conclusion = `${POLICY_LABELS[rule]}: ${status} Full file: A missed ${full.aMissed} of ${full.rejects} rejects and falsely rejected ${full.aFalse} of ${full.passes} passes. `
     + `B missed ${full.bMissed} of ${full.rejects} rejects and falsely rejected ${full.bFalse} of ${full.passes} passes.`;
+
+  const line = ['Line', 'line'];
+  const shift = ['Shift', 'shift'];
+  const keys = [['Part ID', 'partId'], line, shift, ['Lot', 'lot'], ['Item', 'sku']];
+  const errorFields = [['Error', 'result'], ['Vision', 'vision']];
+  const summaryRows = [{ line: 'Full file', ...full }, ...groups.values()];
+  const table = (render, rows, fields) => {
+    const headings = fields.map(([label]) => label);
+    const values = rows.map(row => fields.map(([, key]) => row[key]));
+    return render(headings, values);
+  };
+  const traceFields = rows => keys.filter(([, key]) => rows.some(row => row[key]));
+  const detailFields = [...traceFields(errors), ...errorFields];
+  if (!markdown) {
+    const csvTable = (headings, rows) => csvFile([headings, ...rows]);
+    const summaryFields = [line, shift,
+      ['Reference rejects', 'rejects'], ['A missed rejects', 'aMissed'], ['B missed rejects', 'bMissed'],
+      ['Reference passes', 'passes'], ['A false rejects', 'aFalse'], ['B false rejects', 'bFalse']];
+    const content = table(csvTable, summaryRows, summaryFields);
+    const details = errors.length ? table(csvTable, errors, [...detailFields, ['Readings (reference / A / B in µm)', 'readings']]) : null;
+    return { content, details, conclusion };
+  }
 
   const { version } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
   const settings = [
@@ -293,50 +314,40 @@ async function signoffFile({ parts, pairs, threshold, input, mapping, values, de
     ['Planned checks', `Every ${stride} disagreements through ${horizon}, including the final check`],
     ['Checks observed in full file', `${observed.rows.length} of ${looks.length}`],
   ];
-  const partId = ['Part ID', 'partId'];
-  const line = ['Line', 'line'];
-  const shift = ['Shift', 'shift'];
-  const lot = ['Lot', 'lot'];
-  const item = ['Item', 'sku'];
-  const keys = [partId, line, shift, lot, item];
-  const keyTable = (rows, tail = []) => {
-    const columns = [...keys.filter(([, key]) => rows.some(row => row[key])), ...tail];
-    return markdownTable(columns.map(([label]) => label), rows.map(row => columns.map(([, key]) => row[key])));
-  };
-  let content;
-  if (markdown) {
-    const summaryRows = [{ line: 'Full file', ...full }, ...groups.values()];
-    const summary = markdownTable(['Line', 'Shift', 'A missed rejects', 'B missed rejects', 'A false rejects', 'B false rejects'],
-      summaryRows.map(row => [row.line, row.shift, `${row.aMissed} / ${row.rejects}`, `${row.bMissed} / ${row.rejects}`,
-        `${row.aFalse} / ${row.passes}`, `${row.bFalse} / ${row.passes}`]));
-    const partsToReview = errors.length ? keyTable(errors, [['Error', 'result'], ['Vision', 'vision']]) : 'No parts to review.';
-    content = ['# Vision inspection sign-off', markdownTable(['Run details', 'Value'], settings),
-      replayDetail, crossingPart && keyTable([crossingPart]), summary,
-      'Missed rejects are out of reference rejects. False rejects are out of reference passes. A zero denominator means there were no reference parts of that type.',
-      `## Parts to review\n\n${partsToReview}`].filter(Boolean).join('\n\n') + '\n';
-  } else {
-    const rows = [
-      ...settings.map(([row, result]) => ({ row, result })),
-      { row: 'Replay', ...crossingPart, result: replayDetail, vision },
-      { row: 'Full file', ...full },
-      ...Array.from(groups.values(), group => ({ row: 'Group', ...group })),
-      ...errors.map(error => ({ row: 'Part', ...error })),
-    ];
-    const fields = [['Row', 'row'], line, shift, partId, lot, item, ['Result', 'result'], ['Vision', 'vision'],
-      ['Reference rejects', 'rejects'], ['A missed rejects', 'aMissed'], ['B missed rejects', 'bMissed'],
-      ['Reference passes', 'passes'], ['A false rejects', 'aFalse'], ['B false rejects', 'bFalse']];
-    const populated = fields.filter(([, key]) => rows.some(row => row[key] != null && row[key] !== ''));
-    content = csvFile([populated.map(([label]) => label), ...rows.map(row => populated.map(([, key]) => row[key]))]);
-  }
+  const crossingPart = crossing && parts[crossing.pairIndex - 1];
+  const replayDetail = crossing ? `${status} Check ${looks.indexOf(crossing.n) + 1} of ${looks.length} planned. `
+    + `A won ${crossing.aWins} of ${crossing.n} disagreements at the crossing.` : status;
+  const summary = markdownTable(['Line', 'Shift', 'A missed rejects', 'B missed rejects', 'A false rejects', 'B false rejects'],
+    summaryRows.map(row => [row.line, row.shift, `${row.aMissed} / ${row.rejects}`, `${row.bMissed} / ${row.rejects}`,
+      `${row.aFalse} / ${row.passes}`, `${row.bFalse} / ${row.passes}`]));
+  const partsToReview = errors.length
+    ? 'Readings are in reference, A, B order.\n\n'
+      + table(markdownTable, errors, [...detailFields, ['Readings (µm)', 'readings']])
+    : 'No parts to review.';
+  const content = ['# Vision inspection sign-off', markdownTable(['Run details', 'Value'], settings),
+    replayDetail, crossingPart && table(markdownTable, [crossingPart], traceFields([crossingPart])), summary,
+    'Missed rejects are out of reference rejects. False rejects are out of reference passes. A zero denominator means there were no reference parts of that type.',
+    `## Parts to review\n\n${partsToReview}`].filter(Boolean).join('\n\n') + '\n';
   return { content, conclusion };
 }
 
-async function writeOutput(output, content) {
-  const scratch = await mkdtemp(join(dirname(output), '.crosslook-vision-'));
+async function writeOutputs(outputs) {
+  const scratch = await mkdtemp(join(dirname(outputs[0][0]), '.crosslook-vision-'));
+  const staged = [];
+  const written = [];
   try {
-    const temp = join(scratch, 'output');
-    await writeFile(temp, content);
-    await link(temp, output);
+    for (const [output, content] of outputs) {
+      const temp = join(scratch, String(staged.length));
+      await writeFile(temp, content);
+      staged.push([temp, output]);
+    }
+    for (const [temp, output] of staged) {
+      await link(temp, output);
+      written.push(output);
+    }
+  } catch (error) {
+    for (const output of written) await rm(output, { force: true });
+    throw error;
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
@@ -361,7 +372,8 @@ async function main() {
   if (!grouped && PLAN_OPTIONS.some(name => values[name] !== undefined)) {
     throw new Error('Use --grouped with version names and replay settings.');
   }
-  const suffix = extname(values.output).toLowerCase();
+  const extension = extname(values.output);
+  const suffix = extension.toLowerCase();
   const markdown = suffix === '.md' && (errors || grouped);
   if (suffix !== '.csv' && !markdown) throw new Error('Use a .csv output path, or a .md path with --errors or --grouped.');
   const input = positionals[0];
@@ -395,16 +407,18 @@ async function main() {
       conclusion: `Scored ${parts.length} parts at a reject threshold of ${threshold} µm.`,
     };
   }
-  const { content, conclusion } = report;
+  const { content, details, conclusion } = report;
+  const outputs = [[values.output, content]];
+  if (details) outputs.push([`${values.output.slice(0, -extension.length)}-parts${extension}`, details]);
   try {
-    await writeOutput(values.output, content);
+    await writeOutputs(outputs);
   } catch (error) {
-    const path = JSON.stringify(values.output);
+    const path = JSON.stringify(error.dest ?? values.output);
     if (error.code === 'EEXIST') throw new Error(`${path} already exists. Choose a new output file.`);
     throw new Error(`${path}: could not write the file (${error.code}). Check the output path and permissions.`);
   }
   console.log(conclusion);
-  console.log(`Wrote ${values.output}`);
+  for (const [path] of outputs) console.log(`Wrote ${path}`);
 }
 
 try {

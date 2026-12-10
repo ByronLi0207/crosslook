@@ -118,6 +118,8 @@ For the archive, add the raw file name `vision-burr-inspection.csv`, the paired 
 
 The conversion template reads `qa_completed_utc`, `serial_no`, `metrology_burr_um`, `vision_v27_burr_um`, and `vision_v28_burr_um`. Header case and spaces are accepted. Quote readings with thousands separators and use a decimal point. The template skips blank lines and sorts by QA completion time. Use ISO timestamps, `YYYY-MM-DD`, or `M/D/YYYY` with optional 24-hour time. Times without an offset are UTC. Ties keep input order.
 
+If your headers differ, see the [column mapping](#review-vision-errors-by-line-and-shift) below. To save only `case_id,a,b` for a separate replay, keep the input, mapping, threshold, and a new `.csv` output path, and omit the grouped and replay options.
+
 Save the quality checks separately. The output gives each version's counts and denominators for missed rejects and false rejects. Each error row keeps the original part ID and any `line`, `shift`, and `sku` fields.
 
 ```sh
@@ -154,11 +156,11 @@ The crossing part is `BRX-28013` from lot `LOT-2811-01`. The report gives full-f
 | Full file |  | 2 / 12 | 3 / 12 | 1 / 24 | 16 / 24 |
 | Press-07 | Night | 2 / 3 | 0 / 3 | 0 / 6 | 4 / 6 |
 
-Missed rejects are out of metrology rejects. False rejects are out of metrology passes. The parts to review keep their original part, lot, and item IDs. Use the group counts with your release checks.
+Missed rejects are out of metrology rejects. False rejects are out of metrology passes. Use the group counts with your release checks. The parts to review keep their original part, lot, and item IDs. The readings column shows metrology, A, and B in µm. For `BRX-28001`, `28.2 / 30.5 / 82.1` shows why B falsely rejected it.
 
-Use `--output quality.csv` for the same report in Excel. Import numeric or date-like IDs as text to keep the original characters. Each run writes one file.
+To open the tables in a spreadsheet, replace `--output quality.md` with `--output quality.csv`. The command writes the summary to `quality.csv` and, if there are errors, the parts to review to `quality-parts.csv`. When both files are written, both names must be unused. Import numeric or date-like IDs as text to keep the original characters. Use the Markdown report for the replay and run details.
 
-Copy the [column mapping](../examples/vision-mes-columns.json) for your own UTF-8 export. Set each value to the matching CSV header. The `reference`, `a`, and `b` columns must use µm. Use the number and date formats in [Archive a paired replay](#archive-a-paired-replay). Include `line` and `shift` for grouped reports, and add `lot` and `item` when the export has them. Reuse the mapping next month. Update the camera column names when they change, and set the version labels with `--a-name` and `--b-name`. To save only `case_id,a,b` for a separate replay, keep the input, mapping, threshold, and a new `.csv` output path, and omit the grouped and replay options.
+Copy the [column mapping](../examples/vision-mes-columns.json) for your own UTF-8 export. Set each value to the matching CSV header. The `reference`, `a`, and `b` columns must use µm. Use the number and date formats in [Archive a paired replay](#archive-a-paired-replay). Include `line` and `shift` for grouped reports, and add `lot` and `item` when the export has them. Reuse the mapping next month. Update the camera column names when they change, and set the version labels with `--a-name` and `--b-name`.
 
 ## Plan with a case budget
 
