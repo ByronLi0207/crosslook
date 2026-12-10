@@ -51,6 +51,29 @@ npm start
 
 Open the address it prints. The page is static, so the `docs/` folder can also be served by any web server. It draws the risk curve, lets you inspect any look, loads a pairs CSV and exports the results.
 
+## Unpaired A/B simulation
+
+For a binary metric such as conversion, give the planned cumulative observations at each look in a UTF-8 CSV with columns `a_total,b_total`. Arm sizes can differ. Quote thousands separators and use at most 100 looks and 1,000,000 observations per arm.
+
+With [examples/checkout-traffic.csv](examples/checkout-traffic.csv) in the working directory:
+
+```sh
+npx github:ByronLi0207/crosslook unpaired checkout-traffic.csv --baseline 0.08 --variant 0.10 --seed 42
+```
+
+```text
+Simulated unpaired A/B: 20,000 trials per scenario, seed 42.
+4 looks through 3,700 A and 3,100 B observations.
+Target 5.00%. Null A=B=8.00%; alternative A=8.00%, B=10.00%.
+Rule              False positive             Power (95% Monte Carlo intervals for both)
+Final look only   5.11% [4.81%, 5.42%]       81.57% [81.02%, 82.10%]
+Repeated peeking  12.42% [11.97%, 12.88%]    85.49% [84.99%, 85.97%]
+Alpha spending    3.58% [3.33%, 3.85%]       70.38% [69.74%, 71.01%]
+Anytime-valid     1.33% [1.18%, 1.50%]       59.99% [59.31%, 60.67%]
+```
+
+Set the rates and look schedule before seeing outcomes. The simulation assumes independent outcomes and stable arm rates. The z-based rules use a normal approximation. Linear Bonferroni spending allocates alpha by each look's share of new traffic. The [two-sided block e-process](https://doi.org/10.1016/j.jspi.2023.106116) can stop at completed looks. The intervals reflect Monte Carlo error.
+
 ## Assumptions
 
 - Under the null, each discordant pair is equally likely to favor A or B, whatever came before.

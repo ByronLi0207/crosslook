@@ -7,6 +7,8 @@ import {
   noCrossingStatus, parseAlternativeDecimal, parsePairsCsv, parseWholeNumber, POLICY_LABELS,
   replay, replayCsv, scaleDecimal,
 } from '../docs/engine.mjs';
+import { parseTrafficCsv } from './unpaired-csv.mjs';
+import { simulateUnpaired } from './unpaired-simulation.mjs';
 
 const MAX_CSV_BYTES = 4 * 1024 * 1024;
 const policyColumnWidth = Math.max(...Object.values(POLICY_LABELS).map(label => label.length)) + 2;
@@ -23,13 +25,29 @@ const help = `Usage: crosslook [options]
 
 Defaults: horizon 100, stride 1, alpha 0.05, alternative 0.60, synthetic pairs.
 Replay indices are one-based data-pair numbers. Blank CSV lines are skipped.
+Use crosslook unpaired --help for independent A/B experiments.
 `;
 
-async function readPairs(filename) {
-  const sizeError = 'The paired CSV exceeds the 4 MiB limit.';
+const unpairedHelp = `Usage: crosslook unpaired <traffic.csv> --baseline <rate> --variant <rate> [options]
+
+The a_total,b_total columns contain cumulative observations at each planned look.
+Both arms start with a positive count. Counts cannot decrease, and at least one
+must increase each row. Use at most 100 looks and 1,000,000 observations per arm.
+Extra columns are ignored. Quote counts containing thousands separators.
+
+  --baseline <rate>   A conversion rate and common null rate (0 < rate < 1)
+  --variant <rate>    Target B conversion rate (0 < rate < 1)
+  --alpha <rate>      Two-sided target (default 0.05)
+  --trials <n>        Simulations per scenario (1-100000, default 20000)
+  --seed <n>          Seed (1-4294967295, default 42)
+  --help              Show these options
+`;
+
+async function readCsv(filename, kind) {
+  const sizeError = `The ${kind} CSV exceeds the 4 MiB limit.`;
   try {
     const file = await stat(filename);
-    if (!file.isFile()) throw new TypeError('The paired CSV must be a regular file.');
+    if (!file.isFile()) throw new TypeError(`The ${kind} CSV must be a regular file.`);
     if (file.size > MAX_CSV_BYTES) throw new RangeError(sizeError);
 
     // The end offset is inclusive, allowing one sentinel byte if the file has grown.
@@ -37,9 +55,9 @@ async function readPairs(filename) {
     for await (const chunk of createReadStream(filename, { end: MAX_CSV_BYTES })) chunks.push(chunk);
     const content = Buffer.concat(chunks);
     if (content.length > MAX_CSV_BYTES) throw new RangeError(sizeError);
-    return parsePairsCsv(content.toString('utf8'));
+    return content.toString('utf8');
   } catch (error) {
-    if (error.code) throw new Error(`Cannot read the paired CSV (${error.code}).`);
+    if (error.code) throw new Error(`Cannot read the ${kind} CSV (${error.code}).`);
     throw error;
   }
 }
@@ -52,6 +70,82 @@ function decimalLabel(value) {
 function percentLabel(value) {
   const [whole, fraction = ''] = scaleDecimal(value, 2).split('.');
   return `${whole}.${fraction.padEnd(2, '0')}%`;
+}
+
+function probabilityOption(value, flag) {
+  if (value === undefined) throw new Error(`${flag} is required.`);
+  let exact;
+  try {
+    exact = scaleDecimal(value);
+  } catch (error) {
+    throw new RangeError(`${flag} is invalid. ${error.message}`);
+  }
+  const probability = Number(exact);
+  if (!exact.startsWith('0.') || probability === 0 || probability === 1) {
+    throw new RangeError(`${flag} must be strictly between 0 and 1 at numeric precision.`);
+  }
+  return probability;
+}
+
+function integerOption(value, flag, maximum) {
+  const integer = Number(value);
+  if (!/^\d+$/.test(value) || integer < 1 || integer > maximum) {
+    throw new RangeError(`${flag} must be a whole number from 1 to ${maximum}.`);
+  }
+  return integer;
+}
+
+function estimateLabel(rate, trials) {
+  const z = 1.959963984540054;
+  const adjustment = z * z / trials;
+  const center = (rate + adjustment / 2) / (1 + adjustment);
+  const margin = z * Math.sqrt((rate * (1 - rate) + adjustment / 4) / trials) / (1 + adjustment);
+  const lower = formatProbability(rate === 0 ? 0 : Math.max(0, center - margin));
+  const upper = formatProbability(rate === 1 ? 1 : Math.min(1, center + margin));
+  return `${formatProbability(rate)} [${lower}, ${upper}]`;
+}
+
+async function runUnpaired(args) {
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: {
+      baseline: { type: 'string' },
+      variant: { type: 'string' },
+      alpha: { type: 'string', default: '0.05' },
+      trials: { type: 'string', default: '20000' },
+      seed: { type: 'string', default: '42' },
+      help: { type: 'boolean' },
+    },
+  });
+  if (values.help) {
+    process.stdout.write(unpairedHelp);
+    return;
+  }
+  if (positionals.length !== 1) throw new Error('Provide one traffic CSV file.');
+  const baseline = probabilityOption(values.baseline, '--baseline');
+  const variant = probabilityOption(values.variant, '--variant');
+  if (baseline === variant) throw new RangeError('--variant must differ from --baseline.');
+  const alpha = probabilityOption(values.alpha, '--alpha');
+  const trials = integerOption(values.trials, '--trials', 100_000);
+  const seed = integerOption(values.seed, '--seed', 2 ** 32 - 1);
+  const schedule = parseTrafficCsv(await readCsv(positionals[0], 'traffic'));
+  const result = simulateUnpaired(schedule, { baseline, variant, alpha, trials, seed });
+  const { aTotal, bTotal } = schedule.at(-1);
+  const count = number => number.toLocaleString('en-US');
+  const lookLabel = schedule.length === 1 ? 'look' : 'looks';
+  console.log(`Simulated unpaired A/B: ${count(trials)} trials per scenario, seed ${seed}.`);
+  console.log(`${schedule.length} ${lookLabel} through ${count(aTotal)} A and ${count(bTotal)} B observations.`);
+  console.log(`Target ${percentLabel(alpha)}. Null A=B=${percentLabel(baseline)}; alternative A=${percentLabel(baseline)}, B=${percentLabel(variant)}.`);
+  console.log(`${'Rule'.padEnd(policyColumnWidth)}${'False positive'.padEnd(27)}Power (95% Monte Carlo intervals for both)`);
+  for (const [key, label] of Object.entries(POLICY_LABELS)) {
+    const { falsePositive, power } = result[key];
+    console.log(label.padEnd(policyColumnWidth) + estimateLabel(falsePositive, trials).padEnd(27) + estimateLabel(power, trials));
+  }
+  const sparse = (size, rate) => size * Math.min(rate, 1 - rate) < 5;
+  if (schedule.some(look => sparse(look.aTotal, baseline) || sparse(look.bTotal, baseline) || sparse(look.bTotal, variant))) {
+    console.log('Some looks have fewer than 5 expected events or non-events in an arm. The pooled z approximation can be inaccurate.');
+  }
 }
 
 function printAudit(result) {
@@ -84,6 +178,10 @@ function printReplay(observed, horizon, synthetic) {
 }
 
 async function main() {
+  if (process.argv[2] === 'unpaired') {
+    await runUnpaired(process.argv.slice(3));
+    return;
+  }
   const { values } = parseArgs({
     options: {
       horizon: { type: 'string' },
@@ -112,7 +210,7 @@ async function main() {
     alternative: parseAlternativeDecimal(values.alternative ?? DEFAULT_CONFIG.alternative),
   };
   const result = audit(config);
-  const input = values.pairs === undefined ? null : await readPairs(values.pairs);
+  const input = values.pairs === undefined ? null : parsePairsCsv(await readCsv(values.pairs, 'paired'));
   const notice = alternativeWeightNotice(result.config.alternative);
   if (notice) console.error(`Crosslook: ${notice}`);
   if (values.csv) {
@@ -131,6 +229,7 @@ async function main() {
 try {
   await main();
 } catch (error) {
-  console.error(`Crosslook: ${error.message}\nUse --help for usage.`);
+  const helpCommand = process.argv[2] === 'unpaired' ? 'crosslook unpaired --help' : '--help';
+  console.error(`Crosslook: ${error.message}\nUse ${helpCommand} for usage.`);
   process.exitCode = 1;
 }

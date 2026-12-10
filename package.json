@@ -9,6 +9,9 @@
   },
   "files": [
     "scripts/demo.mjs",
+    "scripts/unpaired-binomial.mjs",
+    "scripts/unpaired-csv.mjs",
+    "scripts/unpaired-simulation.mjs",
     "docs/engine.mjs"
   ],
   "engines": {
