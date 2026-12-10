@@ -10,15 +10,15 @@ The demo is a static site with no remote assets or services. For local use, clon
 npm start
 ```
 
-Open the printed address to inspect the risk curve, load a paired CSV, and export the design or replay. If the port is busy, run `PORT=0 npm start`. The `docs/` folder also works on a static web server. [Risk curve screenshot](../assets/crosslook.png).
+Open the printed address to inspect the risk curve, load a paired CSV, and export the design or replay. The `docs/` folder also works on a static web server. [Risk curve screenshot](../assets/crosslook.png).
 
-Port 4173 is the default. You can set `PORT` to a specific port. The links to sections of the method page use the default port. [Open the local preview](http://127.0.0.1:4173/) · [Read the method in the local preview](http://127.0.0.1:4173/method.html).
+If the default port is busy, run `PORT=0 npm start` and open the address it prints. You can also set `PORT` to a specific port. In the preview, select **Calculation details** under **Read the method** to find the method sections named in this guide.
 
 The page opens with a default design and a synthetic replay. Change the horizon, look stride, target error rate, or alternative A-win rate. Use Inspect look or enter a scheduled discordance count to compare cumulative null risk and power through that look. The table shows two-sided power and its A-favoring and B-favoring components.
 
 ## Replay ordered cases
 
-The remaining examples read files from the repository. Clone it and run them from its root, starting with the [crossing example](replay-pairs.csv).
+Clone the repository to use the bundled files or run the local script. Start from its root with the [crossing example](replay-pairs.csv).
 
 ```sh
 git clone https://github.com/ByronLi0207/crosslook.git
@@ -60,7 +60,7 @@ Prespecify the case order, rejection rule and look schedule. The synthetic examp
 | 8 | Dog | Cat | Dog | `0,1` |
 | 12 | Cat | Dog | Dog | `0,0` |
 
-Keep concordant rows so the replay can map a first rejection back to the original case. In the browser, select Load crossing example to replace the current plan, pending edits, and replay. Undo example restores them. [Open the local crossing example controls](http://127.0.0.1:4173/#crossing-example-button) · [Crossing example CSV](replay-pairs.csv).
+Keep concordant rows so the replay can map a first rejection back to the original case. In the preview, select **Load crossing example** to replace the current plan, pending edits, and replay. **Undo example** restores them.
 
 ```sh
 npm run demo -- --horizon 10 --stride 2 --pairs docs/replay-pairs.csv
@@ -84,7 +84,6 @@ Use `case_id,a,b` or `a,b,case_id` and fill in an ID for every pair. Quote IDs c
 
 ## Plan with a case budget
 
-Use Node.js 22 or newer. There are no runtime dependencies, and `npx` fetches the command from GitHub.
 This example has 40% pilot disagreement, an eight-point accuracy gain, and a budget of 250 paired cases.
 
 ```sh
@@ -105,21 +104,7 @@ Use --csv > design.csv to save the cutoffs for each look.
 
 Of the rules within the 5% target, alpha spending has the highest power by 250 cases. Final-only testing has the highest power if all 100 discordant pairs are available. The plan assumes independent cases and a steady disagreement rate that is independent of which system wins each disagreement.
 
-Run `npx github:ByronLi0207/crosslook plan --help` for options. Add `--csv > design.csv` to export the [per-look cutoffs](http://127.0.0.1:4173/method.html#audit-csv) and `--details` to see expected discordances without the case cap.
-
-For a total-case cap, suppose independent cases are discordant 40% of the time and their discordance indicators are independent of the sequence of discordant signs. With a cap of 20 total cases, the chance of reaching a horizon of 10 discordances is 24.47%. For a final-only 5% test and a 60% A-win rate among discordances, power is 4.80% through 10 discordances and 1.18% by the total-case cap. For a multi-look choice, use the same 40% pilot discordance with a target paired lift of eight percentage points. This implies `q = 0.60`. Run the worked calculation from the repository root.
-
-```sh
-npm run demo -- plan --pilot-discordance 0.4 --paired-lift 0.08 --case-cap 250
-```
-
-The example reaches 100 discordances within 250 cases with 52.40% probability. It assumes that discordance indicators are independent of the sequence of discordant signs. Repeated peeking exceeds the 5% false-positive target at 22.73%. Among the qualifying rules, final-only testing has the highest power at the horizon and alpha spending has the highest power with the case cap. The case-cap calculation weights each first-crossing probability by the chance of reaching its look. Add `--details` for expected discordances without the case cap. [Planning examples](http://127.0.0.1:4173/method.html#planning).
-
-| Qualifying rule | Null risk | Horizon power | Expected discordances without case cap | Power by 250 cases |
-|---|---:|---:|---:|---:|
-| Final look only | 3.52% | 46.21% | 100.00 | 24.21% |
-| Alpha spending | 4.92% | 42.88% | 83.01 | 41.18% |
-| Anytime-valid | 2.76% | 23.57% | 88.67 | 22.69% |
+Run `npx github:ByronLi0207/crosslook plan --help` for options. Add `--details` to the budget comparison to see expected discordances without the case cap. See **Planning examples** on the method page for how the cap changes power.
 
 Use `--pilot-discordance` for the fraction of matched cases that are discordant, `--paired-lift` for the signed A-minus-B accuracy difference, and `--case-cap` for the total number of cases you can collect. Set `--horizon`, `--stride`, and `--alpha` before inspecting outcomes. With 35% pilot discordance and a seven-point lift, `q = 0.60`. The following schedule reaches 100 discordances by 320 cases with 92.95% probability. Alpha spending has 44.75% capped power, the highest among the rules within the 5% ceiling.
 
@@ -128,20 +113,20 @@ npm run demo -- plan --pilot-discordance 0.35 --paired-lift 0.07 \
   --case-cap 320 --horizon 100 --stride 5 --alpha 0.05
 ```
 
-Run `npm run demo -- plan --help` for accepted ranges and defaults. Use `--csv` to export the design boundaries and look-by-look results. Run the script directly to save just the CSV data.
+Use `--csv` to export the cutoffs and crossing probabilities for each scheduled look. The CSV omits the case cap, the chance of reaching the horizon, and power by the cap. Run the budget comparison without `--csv` for those figures. From the repository root, run the script directly to save just the CSV data.
 
 ```sh
 node scripts/demo.mjs plan --pilot-discordance 0.35 --paired-lift 0.07 \
   --case-cap 320 --horizon 100 --stride 5 --alpha 0.05 --csv > design.csv
 ```
 
-The final row for each policy gives its `fits_ceiling` flag through the full plan. [Design CSV columns](http://127.0.0.1:4173/method.html#audit-csv).
+The final row for each policy gives its `fits_ceiling` flag through the full plan. See **CSV columns** on the method page.
 
 ## Compare the monitoring rules
 
 A pair is discordant when one system scores 1 and the other scores 0. Under no difference, each discordance is equally likely to favor A or B. Power assumes a fixed A-win probability among discordances.
 
-Set the discordance limit with `--horizon`, the spacing between looks with `--stride`, the false-positive target with `--alpha`, and the A-win probability with `--alternative`. Use fractions for probabilities. See [how the rules are calculated](http://127.0.0.1:4173/method.html#rules).
+Set the discordance limit with `--horizon`, the spacing between looks with `--stride`, the false-positive target with `--alpha`, and the A-win probability with `--alternative`. Use fractions for probabilities. See **Four rejection rules** on the method page.
 
 To run the default numerical example from the repository root:
 
@@ -160,7 +145,11 @@ All four rules share a nominal 5% input. Repeated peeking applies it at every lo
 
 Run `npm run demo -- --example` to replay the built-in sequence. Repeated peeking first rejects on discordance 6, corresponding to pair 8. The other rules never reject on this replay.
 
-Use `--details` with the paired design to see why an A-win or B-win probability rounded to 0 or 1.
+Use `--details` with the paired design to see why an A-win or B-win probability rounded to 0 or 1. Try this example to see the rounding warning.
+
+```sh
+npx github:ByronLi0207/crosslook --alternative 0.999999999999999999 --details
+```
 
 ## Work with your own pairs
 
@@ -188,7 +177,7 @@ Pass `--pairs` followed by a local filename to replay your own ordered cases. Ru
 
 ## Export a design or a replay
 
-Download design CSV exports one row per rule and scheduled look. Generate the default design in a terminal with `node scripts/demo.mjs --csv > design.csv`. [CSV columns](http://127.0.0.1:4173/method.html#audit-csv).
+Download design CSV exports one row per rule and scheduled look. Generate the default design in a terminal with `node scripts/demo.mjs --csv > design.csv`. See **CSV columns** on the method page.
 
 Download replay CSV adds the observed statistics to the applied schedule and cutoffs. If the input has `case_id`, the replay CSV adds that column with the ID of the pair that reached each look. Unreached looks have a blank ID. Export the crossing example from the terminal with this command.
 
@@ -232,7 +221,7 @@ Set `--trials` to change the number of simulations per scenario and `--alpha` to
 - Linear alpha spending. The engine selects symmetric boundaries while keeping the cumulative null probability at or below the proportion of the budget allocated through each look. The plan fixes both the horizon and the look schedule.
 - Anytime-valid e-process. A uniform beta mixture of Bernoulli likelihood ratios starts at 1 and rejects at an e-value of at least `1 / alpha`. The comparison chart samples it on the same look schedule.
 
-The null requires the A/B sign of each discordance to be fair conditional on the preceding history. The alternative uses independent signs with a constant A-win probability among discordances. This probability is distinct from the marginal success rate or absolute lift. The tool covers one matched endpoint with two-sided rules, a horizon of up to 1,000 discordances, and up to 100,000 input rows and 4 MiB per browser import. The browser accepts alpha values from 1% through 20%. Design inputs should be fixed before examining data. For the paired rules, independent-arm tests, clustered dependence, unblinded reordering, missing pair outcomes, and multiplicity across endpoints require other methods. [Calculation details](method.html).
+The null requires the A/B sign of each discordance to be fair conditional on the preceding history. The alternative uses independent signs with a constant A-win probability among discordances. This probability is distinct from the marginal success rate or absolute lift. The tool covers one matched endpoint with two-sided rules, a horizon of up to 1,000 discordances, and up to 100,000 input rows and 4 MiB per browser import. The browser accepts alpha values from 1% through 20%. Design inputs should be fixed before examining data. For the paired rules, independent-arm tests, clustered dependence, unblinded reordering, missing pair outcomes, and multiplicity across endpoints require other methods.
 
 ## Validation
 

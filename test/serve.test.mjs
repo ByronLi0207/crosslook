@@ -51,4 +51,22 @@ test('an automatic preview port serves both bundled CSVs at the Pages path', { t
     assert.match(example.headers.get('content-type'), /^text\/csv/);
     assert.equal(await example.text(), readFileSync(new URL(`../docs/${file}`, import.meta.url), 'utf8'));
   }
+
+  await t.test('the guide leads to method sections on the assigned preview port', async () => {
+    const guide = readFileSync(new URL('../docs/guide.md', import.meta.url), 'utf8');
+    for (const [, href] of guide.matchAll(/\]\((https?:\/\/(?:127\.0\.0\.1|localhost)(?:[:/][^)]*)?)\)/g)) {
+      assert.equal(new URL(href).origin, new URL(address).origin, `Guide link points to another preview: ${href}`);
+    }
+
+    const home = await fetch(new URL('crosslook/', address));
+    const methodLink = /href="([^"]+)"[^>]*>Calculation details<\/a>/.exec(await home.text())?.[1];
+    assert.ok(methodLink, 'The preview links to Calculation details');
+    const method = await fetch(new URL(methodLink, home.url));
+    assert.equal(method.status, 200);
+    assert.equal(new URL(method.url).origin, new URL(address).origin);
+    const html = await method.text();
+    for (const id of ['planning', 'rules', 'audit-csv']) {
+      assert.match(html, new RegExp(`<h2 id="${id}">`));
+    }
+  });
 });

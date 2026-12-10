@@ -136,6 +136,29 @@ test('CLI names the paired file and locates invalid case_id CSV fields', t => {
   }
 });
 
+test('CLI rejects invalid UTF-8 with the file, line, and character column', t => {
+  const prefix = 'case_id,a,b\nX1,1,0\nX2,1,0\nX3,1,0\nX4,1,0\nX5,1,0\nCaf';
+  const flags = ['--horizon', '6', '--stride', '6', '--pairs'];
+  const invalidFiles = [
+    [Buffer.from(prefix + '\xe9,1,0\n', 'latin1'), 7, 4],
+    [Buffer.concat([Buffer.from('\uFEFF\r\ncase_id,a,b\r\n\u732b\u{1f600}'), Buffer.from([0x80]), Buffer.from(',1,0')]), 3, 3],
+    [Buffer.concat([Buffer.from('a,b,case_id\r1,0,x'), Buffer.from([0xef, 0xbf])]), 2, 6],
+  ];
+  for (const [contents, line, column] of invalidFiles) {
+    const input = sampleFile(t, contents);
+    const result = run(...flags, input);
+    assert.equal(result.status, 1, result.stdout);
+    assert.equal(result.stdout, '');
+    assert.ok(result.stderr.includes(JSON.stringify(input)), result.stderr);
+    assert.match(result.stderr, new RegExp(`Line ${line}, character column ${column}: invalid UTF-8.*save.*UTF-8`, 'i'));
+  }
+
+  const valid = sampleFile(t, prefix + '\u00e9\ufffd,1,0\n');
+  const result = run(...flags, valid);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /case_id "Caf\u00e9\ufffd"/);
+});
+
 test('CLI keeps the case_id export column when no look is reached', t => {
   const input = sampleFile(t, 'a,b,case_id\n1,1,007\n0,0,008\n');
   const result = run('--replay-csv', '--horizon', '6', '--stride', '2', '--pairs', input);

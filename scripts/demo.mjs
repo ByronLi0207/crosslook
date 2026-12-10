@@ -3,7 +3,7 @@ import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import {
-  alternativeWeightNotice, audit, auditCsv, DEFAULT_CONFIG, demoPairs, formatProbability,
+  alternativeWeightNotice, audit, auditCsv, decodeCsvBytes, DEFAULT_CONFIG, demoPairs, formatProbability,
   noCrossingStatus, parseAlternativeDecimal, parsePairsCsv, parseWholeNumber, POLICY_LABELS,
   replay, replayCsv, scaleDecimal,
 } from '../docs/engine.mjs';
@@ -59,8 +59,11 @@ async function readCsv(filename, kind) {
     for await (const chunk of createReadStream(filename, { end: MAX_CSV_BYTES })) chunks.push(chunk);
     const content = Buffer.concat(chunks);
     if (content.length > MAX_CSV_BYTES) throw new RangeError(sizeError);
-    return content.toString('utf8');
+    return decodeCsvBytes(content, { ignoreBOM: true });
   } catch (error) {
+    if (error instanceof SyntaxError) {
+      throw new Error(`${JSON.stringify(filename)}: ${error.message}`, { cause: error });
+    }
     if (error.code === 'ENOENT' || error.code === 'ENOTDIR') {
       throw new Error(`Cannot find the ${kind} CSV ${JSON.stringify(filename)}. Check the file name or use its full path.`);
     }

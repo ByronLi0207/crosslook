@@ -197,6 +197,16 @@ async function checkCaseIdImport(page, file) {
   await page.locator('#replay-error').filter({ hasText: /missing-id\.csv.*Line 4, column 3 \(case_id\)/ }).waitFor();
   assert.equal(await page.locator('#source-label').innerText(), 'Loaded: paired-cases.csv');
   assert.deepEqual(await downloadReplay(page), replay);
+
+  await file.setInputFiles({
+    name: 'latin.csv', mimeType: 'text/csv',
+    buffer: Buffer.from('case_id,a,b\nX1,1,0\nX2,1,0\nX3,1,0\nX4,1,0\nX5,1,0\nCaf\xe9,1,0\n', 'latin1'),
+  });
+  await page.locator('#replay-error')
+    .filter({ hasText: /latin\.csv: Line 7, character column 4: invalid UTF-8.*save.*UTF-8/i })
+    .waitFor();
+  assert.equal(await page.locator('#source-label').innerText(), 'Loaded: paired-cases.csv');
+  assert.deepEqual(await downloadReplay(page), replay);
 }
 
 async function checkPrecision(page) {

@@ -1,5 +1,5 @@
 import {
-  alternativeWeightNotice, audit, auditCsv, DEFAULT_CONFIG, demoPairs, formatProbability,
+  alternativeWeightNotice, audit, auditCsv, decodeCsvBytes, DEFAULT_CONFIG, demoPairs, formatProbability,
   MAX_PAIRS, noCrossingStatus, POLICY_LABELS,
   replay, replayCsv, scaleDecimal,
 } from './engine.mjs';
@@ -444,7 +444,7 @@ async function updateAnalysis(scope, config, input, nextSource) {
       }
       let csv = input;
       if (typeof input === 'function') csv = await input();
-      else if (input instanceof File) csv = await input.text();
+      else if (input instanceof File) csv = decodeCsvBytes(new Uint8Array(await input.arrayBuffer()));
       const result = await requestAnalysis(config, csv);
       return { ...result, csv };
     });

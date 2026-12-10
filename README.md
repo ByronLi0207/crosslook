@@ -37,26 +37,13 @@ cd crosslook
 
 | Task | Command | Guide |
 | --- | --- | --- |
-| Change the paired look schedule or target | `npx github:ByronLi0207/crosslook --horizon 10 --stride 2 --alpha 0.05 --alternative 0.6` | [Compare rules](docs/guide.md#compare-the-monitoring-rules) |
-| Show the paired options | `npx github:ByronLi0207/crosslook --help` | [Use your own pairs](docs/guide.md#work-with-your-own-pairs) |
-| Explain a rounding warning | `npx github:ByronLi0207/crosslook --alternative 0.999999999999999999 --details` | [Compare rules](docs/guide.md#compare-the-monitoring-rules) |
 | Plan with a case budget | `npx github:ByronLi0207/crosslook plan --pilot-discordance 0.4 --paired-lift 0.08 --case-cap 250` | [Plan a budget](docs/guide.md#plan-with-a-case-budget) |
-| Show expected disagreements in a plan | `npx github:ByronLi0207/crosslook plan --pilot-discordance 0.4 --paired-lift 0.08 --case-cap 250 --details` | [Plan a budget](docs/guide.md#plan-with-a-case-budget) |
-| Show the budget options | `npx github:ByronLi0207/crosslook plan --help` | [Plan a budget](docs/guide.md#plan-with-a-case-budget) |
-| Save a case-budget plan | `npx github:ByronLi0207/crosslook plan --pilot-discordance 0.4 --paired-lift 0.08 --case-cap 250 --csv > design.csv` | [Plan a budget](docs/guide.md#plan-with-a-case-budget) |
-| Replay cases from a file | `npx github:ByronLi0207/crosslook --horizon 10 --stride 2 --pairs docs/replay-pairs.csv` | [Replay ordered cases](docs/guide.md#replay-ordered-cases) |
-| Replay the built-in cases | `npx github:ByronLi0207/crosslook --example` | [Compare rules](docs/guide.md#compare-the-monitoring-rules) |
-| Show the first rejections with case IDs | `npx github:ByronLi0207/crosslook --horizon 10 --stride 2 --pairs examples/inspection-cases.csv \| grep 'First rejects'` | [Replay with case IDs](docs/guide.md#replay-with-case-ids) |
-| Save design cutoffs | `npx github:ByronLi0207/crosslook --csv > design.csv` | [Export a design](docs/guide.md#export-a-design-or-a-replay) |
+| Save the cutoffs for each look | `npx github:ByronLi0207/crosslook plan --pilot-discordance 0.4 --paired-lift 0.08 --case-cap 250 --csv > design.csv` | [Plan a budget](docs/guide.md#plan-with-a-case-budget) |
+| Replay cases with IDs | `npx github:ByronLi0207/crosslook --horizon 10 --stride 2 --pairs examples/inspection-cases.csv` | [Replay with case IDs](docs/guide.md#replay-with-case-ids) |
 | Save the observed looks | `npx github:ByronLi0207/crosslook --example --replay-csv > replay.csv` | [Export a replay](docs/guide.md#export-a-design-or-a-replay) |
 | Open the browser preview | `npm start` | [Quick start](docs/guide.md#quick-start) |
-| Pick an available preview port | `PORT=0 npm start` | [Quick start](docs/guide.md#quick-start) |
-| Simulate a test with independent groups | `npx github:ByronLi0207/crosslook unpaired examples/checkout-traffic.csv --baseline 0.08 --variant 0.10 --seed 42` | [Simulate an A/B plan](docs/guide.md#simulate-an-unpaired-ab-plan) |
-| Change the simulation size or target | `npx github:ByronLi0207/crosslook unpaired examples/checkout-traffic.csv --baseline 0.08 --variant 0.10 --trials 1000 --alpha 0.04` | [Simulate an A/B plan](docs/guide.md#simulate-an-unpaired-ab-plan) |
-| Show the simulation options | `npx github:ByronLi0207/crosslook unpaired --help` | [Simulate an A/B plan](docs/guide.md#simulate-an-unpaired-ab-plan) |
-| Run the command from the clone | `npm run demo` | [Compare rules](docs/guide.md#compare-the-monitoring-rules) |
-| Install the browser test dependency | `npm ci` | [Validation](docs/guide.md#validation) |
-| Check the app with an installed Chrome | `CROSSLOOK_BROWSER_CHANNEL=chrome npm run test:browser` | [Validation](docs/guide.md#validation) |
+
+Run the budget command without `--csv` to see the chance of reaching the horizon and power by the case cap.
 
 ## Input files
 

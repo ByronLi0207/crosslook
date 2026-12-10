@@ -398,6 +398,31 @@ function readPairFields(line, lineNumber, columns) {
   return fields;
 }
 
+export function decodeCsvBytes(bytes, { ignoreBOM = false } = {}) {
+  try {
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM }).decode(bytes);
+  } catch (error) {
+    // Find the longest prefix that decodes without flushing an incomplete character.
+    let prefix = '';
+    let low = 0;
+    let high = bytes.length;
+    while (low < high) {
+      const length = Math.ceil((low + high) / 2);
+      try {
+        prefix = new TextDecoder('utf-8', { fatal: true })
+          .decode(bytes.subarray(0, length), { stream: true });
+        low = length;
+      } catch {
+        high = length - 1;
+      }
+    }
+    const lines = prefix.split(/\r\n|\r|\n/);
+    let column = 1;
+    for (const character of lines.at(-1)) column++;
+    throw new SyntaxError(`Line ${lines.length}, character column ${column}: invalid UTF-8. Open the original file and save it as UTF-8 CSV.`, { cause: error });
+  }
+}
+
 export function parsePairsCsv(text) {
   if (typeof text !== 'string') throw new TypeError('CSV content must be text.');
   const lines = text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/);
