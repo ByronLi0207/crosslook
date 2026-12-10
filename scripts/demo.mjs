@@ -57,6 +57,9 @@ async function readCsv(filename, kind) {
     if (content.length > MAX_CSV_BYTES) throw new RangeError(sizeError);
     return content.toString('utf8');
   } catch (error) {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') {
+      throw new Error(`Cannot find the ${kind} CSV ${JSON.stringify(filename)}. Check the file name or use its full path.`);
+    }
     if (error.code) throw new Error(`Cannot read the ${kind} CSV (${error.code}).`);
     throw error;
   }

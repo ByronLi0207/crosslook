@@ -311,6 +311,22 @@ test('bounded CSV parser preserves order and explains malformed input', () => {
   assert.throws(() => parsePairsCsv('a,b\n' + '1,0\n'.repeat(MAX_PAIRS + 1)), /100000|100,000/);
 });
 
+test('paired CSV accepts spreadsheet header case and padding across blank lines', () => {
+  assert.deepEqual(parsePairsCsv('\uFEFF\r\n A , " B " \r\n"1",0\r\n\r\n0,1\r\n'), [[1, 0], [0, 1]]);
+});
+
+test('paired CSV points to unexpected headers and unrelated columns', () => {
+  assert.throws(() => parsePairsCsv('a,status\n1,0'), /Line 1, column 2 \(b\).*header b/i);
+  assert.throws(() => parsePairsCsv('a,b,ticket\n1,0,"1,000"'), /Line 1, column 3.*keep only the a,b columns/i);
+});
+
+test('paired CSV identifies a missing or invalid outcome at its physical line and column', () => {
+  assert.throws(() => parsePairsCsv('a,b\r\n1,0\r\n\r\n1,\r\n'), /Line 4, column 2 \(b\).*expected 0 or 1/i);
+  assert.throws(() => parsePairsCsv('a,b\n1'), /Line 2, column 2 \(b\).*missing field/i);
+  assert.throws(() => parsePairsCsv('a,b\n"1,000",0'), /Line 2, column 1 \(a\).*expected 0 or 1/i);
+  assert.throws(() => parsePairsCsv('a,b\n0,"1'), /Line 2, column 2 \(b\).*quoted field/i);
+});
+
 test('replay uses scheduled discordances, maps to pair rows and respects the horizon', () => {
   const result = audit({ horizon: 6, stride: 5, alpha: 0.1, alternative: 0.6 });
   const partial = replay([[1, 1], ...Array.from({ length: 5 }, () => [1, 0])], result);

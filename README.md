@@ -2,20 +2,20 @@
 
 Shows what repeated looks do to a paired binary experiment. For a planned number of discordant pairs it computes the false-positive risk and the power of four monitoring rules, and it replays a recorded sequence of pairs to show where each rule would have stopped.
 
-A paired binary experiment is one where two systems are scored on the same cases, or one unit gives two yes/no outcomes. Only discordant pairs, where the two disagree, carry information (this is McNemar's test). Testing after every new pair and stopping at the first p < 0.05 does not keep the error rate at 5%.
+A paired binary experiment is one where two systems are scored on the same cases, or one unit gives two yes/no outcomes. Only discordant pairs, where the two disagree, carry information (this is McNemar's test). Testing after every new discordance and stopping at the first p ≤ 0.05 can raise the false-positive rate above 5%.
 
-![The page with the default design: testing after every pair through 100 discordant pairs gives a 22.73% false-positive risk; one final test gives 3.52%.](assets/crosslook.png)
+![The default design has a 22.73% false-positive risk when testing at each discordance through 100 discordances, and 3.52% with one final test.](assets/crosslook.png)
 
 | Rule | What it does |
 | --- | --- |
-| Repeated peeking | two-sided exact McNemar test at every scheduled look, stopping at the first p-value below the target |
+| Repeated peeking | two-sided exact McNemar test at every scheduled look, stopping at the first p-value at or below the target |
 | Final look only | the same test, once, at the planned end |
 | Alpha spending | boundaries that spend the error budget linearly over the scheduled looks |
 | Anytime-valid | an e-process (a beta mixture of likelihood ratios) that rejects when it reaches 1/alpha |
 
 ## Command line
 
-Needs Node.js 22 or newer. There are no dependencies.
+Needs Node.js 22 or newer. The CLI has no runtime dependencies.
 
 ```sh
 npx github:ByronLi0207/crosslook --horizon 100 --stride 1 --alpha 0.05 --alternative 0.60
@@ -28,6 +28,13 @@ Final look only            3.52%           46.21%
 Repeated peeking          22.73%           66.96%
 Alpha spending             4.92%           42.88%
 Anytime-valid              2.76%           23.57%
+q is the A-win probability among discordances. Power includes rejection in either direction, and rules can have different attained false-positive rates.
+Synthetic replay: 120 input pairs, 100 discordant, 100 monitored, 100 scheduled looks reached.
+Full-file A/B wins: 50 A, 50 B. Monitored A/B wins: 50 A, 50 B.
+Final look only   No rejection at observed looks
+Repeated peeking  First rejects at discordance 6 (data pair 8)
+Alpha spending    No rejection at observed looks
+Anytime-valid     No rejection at observed looks
 ```
 
 | Option | Meaning | Default |
@@ -39,7 +46,7 @@ Anytime-valid              2.76%           23.57%
 | `--pairs FILE` | replay a CSV of recorded pairs | a built-in example |
 | `--csv`, `--replay-csv` | write the design or the replay as CSV | |
 
-The pairs file has a header `a,b` and one row per case in the order observed, with 1 for a correct or positive outcome and 0 otherwise.
+Use a UTF-8 pairs file with only the `a,b` columns in that order, up to 100,000 rows and 4 MiB. Header case and surrounding spaces are ignored. Keep one row per case in the order observed, with 1 for a correct or positive outcome and 0 otherwise.
 
 ## In the browser
 
@@ -49,16 +56,18 @@ cd crosslook
 npm start
 ```
 
-Open the address it prints. The page is static, so the `docs/` folder can also be served by any web server. It draws the risk curve, lets you inspect any look, loads a pairs CSV and exports the results.
+Open the address it prints. If the default port is busy, run `PORT=0 npm start` to choose an available port. The page is static, so the `docs/` folder can also be served by any web server. It draws the risk curve, lets you inspect any look, loads a pairs CSV and exports the results.
 
 ## Unpaired A/B simulation
 
-For a binary metric such as conversion, give the planned cumulative observations at each look in a UTF-8 CSV with columns `a_total,b_total`. Arm sizes can differ. Quote thousands separators and use at most 100 looks and 1,000,000 observations per arm.
+For a binary metric such as conversion, give the planned cumulative observations at each look in a UTF-8 CSV with columns `a_total,b_total`. Header case, surrounding spaces and extra columns are ignored. Keep each record on one line and quote counts with thousands separators.
 
-With [examples/checkout-traffic.csv](examples/checkout-traffic.csv) in the working directory:
+Both arms need positive counts at the first look. Repeat the previous count when an arm adds no observations. Counts cannot decrease, and at least one arm must advance at each look. Use files up to 4 MiB with at most 100 looks and 1,000,000 observations per arm.
+
+Run the [checkout traffic example](examples/checkout-traffic.csv) from the cloned repository root.
 
 ```sh
-npx github:ByronLi0207/crosslook unpaired checkout-traffic.csv --baseline 0.08 --variant 0.10 --seed 42
+npx github:ByronLi0207/crosslook unpaired examples/checkout-traffic.csv --baseline 0.08 --variant 0.10 --seed 42
 ```
 
 ```text
@@ -88,12 +97,18 @@ Set the rates and look schedule before seeing outcomes. The simulation assumes i
 
 ## Tests
 
+Run the Node tests from the cloned repository root. They compare the engine against a checked-in base R reference fixture.
+
 ```sh
 npm test
-npm ci && npx playwright install chromium && npm run test:browser
 ```
 
-`npm test` compares the engine with values computed in R (`scripts/generate-reference.R`, and `scripts/compare-gsdesign.R` for the alpha-spending boundaries).
+For the optional browser tests with Google Chrome already installed:
+
+```sh
+npm ci
+CROSSLOOK_BROWSER_CHANNEL=chrome npm run test:browser
+```
 
 MIT license.
 

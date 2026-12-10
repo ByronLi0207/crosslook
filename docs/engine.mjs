@@ -358,29 +358,62 @@ export function audit(options) {
   return { config, looks, policies };
 }
 
-function binaryField(value) {
-  const match = /^([01])$|^"([01])"$/.exec(value.trim());
-  return match ? Number(match[1] ?? match[2]) : null;
+const PAIR_COLUMNS = ['a', 'b'];
+
+function pairFieldLocation(lineNumber, column) {
+  return `Line ${lineNumber}, column ${column + 1} (${PAIR_COLUMNS[column]})`;
+}
+
+function readPairFields(line, lineNumber) {
+  const fields = [];
+  // Consume one field at a time so a comma inside quotes does not shift the column.
+  const pattern = /(?:\s*"([^"]*)"\s*|([^",]*))(,|$)/y;
+  for (let column = 0; column < PAIR_COLUMNS.length; column++) {
+    const match = pattern.exec(line);
+    if (!match) {
+      throw new SyntaxError(`${pairFieldLocation(lineNumber, column)}: malformed quoted field. Use simple values with optional double quotes.`);
+    }
+    fields.push((match[1] ?? match[2]).trim());
+    if (column === 0 && !match[3]) {
+      throw new SyntaxError(`${pairFieldLocation(lineNumber, 1)}: missing field. Separate the a,b columns with a comma.`);
+    }
+    if (column === 1 && match[3]) {
+      throw new SyntaxError(`Line ${lineNumber}, column 3: extra field. Keep only the a,b columns.`);
+    }
+  }
+  return fields;
 }
 
 export function parsePairsCsv(text) {
   if (typeof text !== 'string') throw new TypeError('CSV content must be text.');
   const lines = text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/);
-  const header = lines.shift().split(',').map(field => field.trim());
-  if (header.length !== 2 || !/^a$|^"a"$/.test(header[0]) || !/^b$|^"b"$/.test(header[1])) {
-    throw new SyntaxError('The CSV header must be a,b in that order.');
-  }
-  const pairs = [];
-  for (const [index, line] of lines.entries()) {
-    if (!line.trim()) continue;
-    const columns = line.split(',').map(binaryField);
-    if (columns.length !== 2 || columns.includes(null)) {
-      throw new SyntaxError(`Line ${index + 2}: expected two binary values (0 or 1).`);
+  const headerIndex = lines.findIndex(line => line.trim());
+  if (headerIndex === -1) throw new SyntaxError('Line 1, column 1: missing CSV header a,b.');
+  const headerLine = headerIndex + 1;
+  const header = readPairFields(lines[headerIndex], headerLine);
+  for (const [column, name] of PAIR_COLUMNS.entries()) {
+    if (header[column].toLowerCase() !== name) {
+      throw new SyntaxError(`${pairFieldLocation(headerLine, column)}: expected header ${name}. Use a,b in that order.`);
     }
-    pairs.push(columns);
-    if (pairs.length > MAX_PAIRS) throw new RangeError(`Use at most ${MAX_PAIRS} pairs.`);
   }
-  if (!pairs.length) throw new SyntaxError('The CSV needs at least one pair.');
+
+  const pairs = [];
+  for (let index = headerLine; index < lines.length; index++) {
+    const line = lines[index];
+    if (!line.trim()) continue;
+    const lineNumber = index + 1;
+    if (pairs.length === MAX_PAIRS) {
+      throw new RangeError(`Line ${lineNumber}, column 1: Use at most ${MAX_PAIRS} pairs.`);
+    }
+    const values = readPairFields(line, lineNumber);
+    pairs.push(values.map((value, column) => {
+      if (value !== '0' && value !== '1') {
+        throw new SyntaxError(`${pairFieldLocation(lineNumber, column)}: expected 0 or 1. Check the original outcome.`);
+      }
+      return Number(value);
+    }));
+  }
+  if (!pairs.length) throw new SyntaxError(`Line ${headerLine + 1}, column 1: add at least one pair of outcomes after the header.`);
   return pairs;
 }
 

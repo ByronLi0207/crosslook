@@ -251,7 +251,7 @@ test('CLI rejects invalid settings and malformed or oversized input before emitt
     [['--alpha', '5'], /alpha/i],
     [['--alternative', 'NaN'], /alternative/i],
     [['--unknown'], /unknown/i],
-    [['--pairs', input], /Line 2/i],
+    [['--pairs', input], /Line 2, column 2 \(b\).*expected 0 or 1/i],
   ]) {
     const result = run('--csv', ...args);
     assert.notEqual(result.status, 0);

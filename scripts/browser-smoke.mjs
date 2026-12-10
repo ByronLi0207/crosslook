@@ -156,7 +156,7 @@ async function checkCsvImport(page, origin) {
     name: 'invalid.csv', mimeType: 'text/csv',
     buffer: Buffer.from('a,b\n1,0\nno,0\n'),
   });
-  await page.getByText('Line 3: expected two binary values (0 or 1).', { exact: true }).waitFor();
+  await page.locator('#replay-error').filter({ hasText: /Line 3, column 1 \(a\).*0 or 1/ }).waitFor();
   assert.match(await page.locator('#source-label').innerText(), /early\.csv/);
 
   const csv = await downloadDesign(page);
@@ -166,6 +166,25 @@ async function checkCsvImport(page, origin) {
   await page.getByRole('button', { name: 'Load synthetic example' }).click();
   await page.getByText('Loaded: Synthetic example', { exact: true }).waitFor();
   assert.equal(await page.locator('#replay-error').isVisible(), false);
+
+  await file.setInputFiles({
+    name: 'spreadsheet.csv', mimeType: 'text/csv',
+    buffer: Buffer.from('\uFEFF\r\n A , " B " \r\n1,0\r\n\r\n1,1\r\n0,1\r\n'),
+  });
+  await page.getByText('Loaded: spreadsheet.csv', { exact: true }).waitFor();
+  const replay = await downloadReplay(page);
+  const firstLooks = replay.toString('utf8').split('\n').slice(1, 3);
+  assert.deepEqual(firstLooks.map(row => row.split(',').slice(5, 9)), [
+    ['1', 'true', '1', '1'], ['2', 'true', '3', '1'],
+  ]);
+
+  await file.setInputFiles({
+    name: 'missing-outcome.csv', mimeType: 'text/csv',
+    buffer: Buffer.from('\uFEFF A , " B " \r\n1,0\r\n\r\n1,\r\n'),
+  });
+  await page.locator('#replay-error').filter({ hasText: /Line 4, column 2 \(b\).*0 or 1/ }).waitFor();
+  assert.match(await page.locator('#source-label').innerText(), /spreadsheet\.csv/);
+  assert.deepEqual(await downloadReplay(page), replay);
 
   await checkSameFileReplay(page, file);
 }

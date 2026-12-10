@@ -79,7 +79,7 @@ The default synthetic sequence starts with six A wins before balancing out to eq
 
 ## Work with your own pairs
 
-Import a UTF-8 CSV with exactly two columns, `a,b`, and one pair per row in observation order. The bundled four-row file includes all four outcomes. [Four-row example CSV](example-pairs.csv).
+Import a UTF-8 CSV with only the `a,b` columns in that order, and one pair per row in observation order. Header case and surrounding spaces are ignored. Remove unrelated columns before importing. The bundled four-row file includes all four outcomes. [Four-row example CSV](example-pairs.csv).
 
 A discordance is a pair where A and B differ. Concordances remain in the original pair count. A look happens after a scheduled number of discordant pairs, and the horizon is always a scheduled look. The CLI summary gives A/B totals and the first rejection by policy. The browser also shows the ordinary fixed-look p-value and e-value at each observed look, with exact, inclusive cutoffs at first rejections. Both report the one-based data-pair index. The data-pair index counts outcome rows after the header and skips blank lines. CSV validation errors use physical file line numbers. Replay uses the planned horizon when the file ends early. Design choices made after seeing outcomes make the replay exploratory.
 
@@ -142,23 +142,22 @@ Suppose each subject contributes two discordant rows and both rows always share 
 
 ## Validation
 
-Run the Node checks with Node.js 22 or later and Git on your path.
+Run the Node checks with Node.js 22 or later.
 
 ```sh
 npm test
 ```
 
-For the optional Chromium browser checks, install the development dependency and browser.
+For the optional browser checks, install the development dependency and use an existing Google Chrome installation.
 
 ```sh
 npm ci
-npm exec -- playwright install --only-shell chromium
-npm run test:browser
+CROSSLOOK_BROWSER_CHANNEL=chrome npm run test:browser
 ```
 
 `npm test` runs an exhaustive short-path check and tests boundaries, replay, CSV, and numerical results. The checked-in base R fixture uses `binom.test`, `pbinom`, `lbeta`, and an independently written survivor convolution for seven configurations. One test reproduces the two-sided exact p-value of 0.0703 (rounded) from Fagerland et al.'s worked example. [Primary paper](https://doi.org/10.1186/1471-2288-13-91).
 
-GitHub Actions runs the test suite, default example, and `npm run check:release -- --contributor` on Ubuntu for Node 22 and 24. The release scan checks for known credential formats and common home-relative paths. Separate Chromium, Firefox, and WebKit smoke jobs verify the static app and CSV workflow at a Pages-style subpath. Running the app, numerical demo, and Node tests requires zero npm dependencies. R is optional for regenerating the fixture or running the external comparison below. See [CONTRIBUTING.md](CONTRIBUTING.md).
+GitHub Actions runs the test suite and default example on Ubuntu for Node 22 and 24. Separate Chromium, Firefox, and WebKit smoke jobs verify the static app and CSV workflow at a Pages-style subpath. Running the app, numerical demo, and Node tests requires zero npm dependencies. R is optional for regenerating the fixture or running the external comparison below.
 
 ## Related tools
 

@@ -33,11 +33,25 @@ test('locates unsupported multiline fields and malformed quotes', () => {
 });
 
 test('locates invalid cumulative counts', () => {
-  for (const field of ['', '-5', '1.5', '1e3', '1000001', '"12,34"']) {
+  for (const field of ['-5', '1.5', '1e3', '1000001', '"12,34"']) {
     assert.throws(() => parseTrafficCsv(`a_total,b_total\n100,${field}\n`),
       /line 2, column 2.*b_total.*whole number/i, field);
   }
   assert.deepEqual(parseTrafficCsv('a_total,b_total\n"1,000,000",1\n'), [{ aTotal: 1000000, bTotal: 1 }]);
+});
+
+test('explains how to fill blank cumulative counts at the first and later looks', () => {
+  assert.throws(() => parseTrafficCsv('a_total,b_total\n,100\n'),
+    /line 2, column 1.*a_total.*missing count.*positive cumulative count/i);
+  const csv = '\uFEFFDay, B_TOTAL ," A_ToTaL ",Notes\r\n'
+    + 'Monday,"8,200","9,100","weekend"\r\n\r\n'
+    + 'Tuesday,,"14,500","no new traffic in B"\r\n';
+  assert.throws(() => parseTrafficCsv(csv),
+    /line 4, column 2.*b_total.*missing count.*repeat the previous count/i);
+  assert.deepEqual(parseTrafficCsv(csv.replace('Tuesday,,', 'Tuesday,"8,200",')), [
+    { aTotal: 9100, bTotal: 8200 },
+    { aTotal: 14500, bTotal: 8200 },
+  ]);
 });
 
 test('requires traffic in both arms at the first look', () => {

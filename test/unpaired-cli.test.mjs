@@ -29,7 +29,7 @@ test('the unpaired subcommand reports invalid options and files on stderr', () =
     [['checkout-traffic.csv', ...flags, '--trials', '0'], /--trials.*whole number/],
     [['checkout-traffic.csv', '--variant', '0.1'], /--baseline.*required/],
     [['checkout-traffic.csv', ...flags, '--alpha', '1.00000000001'], /--alpha.*between 0 and 1/],
-    [['missing.csv', ...flags], /Cannot read the traffic CSV \(ENOENT\)/],
+    [['missing.csv', ...flags], /Cannot find the traffic CSV "missing\.csv"\. Check the file name or use its full path\./],
     [['../docs/example-pairs.csv', ...flags], /line 1, column \d+: missing required header a_total/i],
   ]) {
     const result = run(...args);

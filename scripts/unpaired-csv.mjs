@@ -30,6 +30,12 @@ function requiredColumn(headers, name, lineNumber) {
 }
 
 function readTotal(field, previous, location) {
+  if (field === '') {
+    const instruction = previous === undefined
+      ? 'Enter the positive cumulative count at the first look.'
+      : 'Enter the cumulative count. Repeat the previous count if this arm added no observations.';
+    throw new RangeError(`${location}: missing count. ${instruction}`);
+  }
   const total = Number(field.replaceAll(',', ''));
   if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(field) || total > MAX_TOTAL) {
     throw new RangeError(`${location}: expected a whole number from 0 to ${MAX_TOTAL}. Quote counts with thousands separators.`);
