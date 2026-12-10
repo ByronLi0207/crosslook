@@ -8,6 +8,7 @@ import {
   replay, replayCsv, scaleDecimal,
 } from '../docs/engine.mjs';
 import { runPlan } from './plan-example.mjs';
+import { reportOptions, writeReplayReport } from './replay-report.mjs';
 import { parseTrafficCsv } from './unpaired-csv.mjs';
 import { simulateUnpaired } from './unpaired-simulation.mjs';
 
@@ -24,6 +25,11 @@ const help = `Usage: crosslook [options]
   --example           Replay the built-in example
   --csv               Write the design and per-look cutoffs as CSV
   --replay-csv        Write the replay as CSV. Requires --pairs or --example.
+  --report <file>     Save a paired handoff to a new .md or .csv file. Requires --pairs.
+  --rule <rule>       Report the prespecified rule: fixed, naive, spending, or anytime
+  --a-name <name>     Name or version of system A for the report
+  --b-name <name>     Name or version of system B for the report
+  --score-definition <text>  Explain what a score of 1 means in the report
   --details           Show numerical details of any rounding warning
   --help              Show these options
 
@@ -242,6 +248,11 @@ async function main() {
       example: { type: 'boolean' },
       csv: { type: 'boolean' },
       'replay-csv': { type: 'boolean' },
+      report: { type: 'string' },
+      rule: { type: 'string' },
+      'a-name': { type: 'string' },
+      'b-name': { type: 'string' },
+      'score-definition': { type: 'string' },
       details: { type: 'boolean' },
       help: { type: 'boolean' },
     },
@@ -264,6 +275,7 @@ async function main() {
   if (allowDuplicateCaseIds && values.pairs === undefined) {
     throw new Error('--allow-duplicate-case-ids requires --pairs FILE.');
   }
+  const report = reportOptions(values);
 
   const config = {
     horizon: parseWholeNumber(values.horizon ?? DEFAULT_CONFIG.horizon, 'Horizon'),
@@ -293,6 +305,10 @@ async function main() {
     return;
   }
   const observed = input || values.example ? replay(input ?? demoPairs(), result) : null;
+  if (report) {
+    await writeReplayReport(report, result, observed, input);
+    return;
+  }
   if (values['replay-csv']) {
     process.stdout.write(replayCsv(result, observed));
     return;

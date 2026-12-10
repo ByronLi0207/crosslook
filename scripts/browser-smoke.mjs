@@ -177,7 +177,7 @@ async function checkCsvImport(page) {
 async function checkCaseIdImport(page, file) {
   await file.setInputFiles({
     name: 'paired-cases.csv', mimeType: 'text/csv',
-    buffer: Buffer.from('\uFEFF\r\n " CASE_ID " , A , B \r\n0001,1,0\r\n\r\n0002,1,1\r\n'
+    buffer: Buffer.from('\uFEFF\r\n " CASE ID " , A , B \r\n0001,1,0\r\n\r\n0002,1,1\r\n'
       + '0003,1,0\r\n0004,1,0\r\n0005,1,0\r\n0006,1,0\r\n"QC,1,007",1,0\r\n'),
   });
   await page.getByText('Loaded: paired-cases.csv', { exact: true }).waitFor();

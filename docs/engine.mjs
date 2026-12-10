@@ -431,7 +431,7 @@ export function parsePairsCsv(text, { allowDuplicateCaseIds = false } = {}) {
   const headerIndex = lines.findIndex(line => line.trim());
   if (headerIndex === -1) throw new SyntaxError('Line 1, column 1: missing CSV header a,b.');
   const headerLine = headerIndex + 1;
-  const header = readPairFields(lines[headerIndex], headerLine).map(field => field.trim().toLowerCase());
+  const header = readPairFields(lines[headerIndex], headerLine).map(field => field.trim().toLowerCase().replace(/\s+/g, '_'));
   const columns = header[0] === 'case_id' ? ID_FIRST_COLUMNS
     : header[2] === 'case_id' ? ID_LAST_COLUMNS : PAIR_COLUMNS;
   if (header.length > columns.length) {

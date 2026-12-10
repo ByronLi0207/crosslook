@@ -85,6 +85,50 @@ Repeated peeking  First rejects in favor of A at discordance 6 (data pair 7, cas
 
 The browser accepts the same files. See [paired CSV rules](#work-with-your-own-pairs) for how to format IDs. For CSV output, replace the pipe with `--replay-csv > replay.csv`. The last column contains the case ID for each reached look and is blank at unreached looks.
 
+## Archive a paired replay
+
+Save the first crossing for the rule you chose in advance, along with the applied plan and full-file results. Start with your ordered `pairs.csv` and include the original `case_id` for each case. Use `--rule fixed`, `--rule naive`, `--rule spending`, or `--rule anytime` to select the rule. Use `--score-definition` to record what a score of 1 means, including any threshold and units.
+
+The [synthetic burr inspection export](../examples/vision-burr-inspection.csv) has 48 stamped parts. The template scores both vision versions against the metrology call. A reading of 80 µm or higher rejects a part. A is v2.8 and B is v2.7. Run from the repository root.
+
+```sh
+node scripts/vision-pairs.mjs examples/vision-burr-inspection.csv --threshold-um 80 --output pairs.csv
+node scripts/demo.mjs --pairs pairs.csv --rule spending --horizon 15 --stride 5 --alpha 0.05 \
+  --a-name 'Vision v2.8' --b-name 'Vision v2.7' \
+  --score-definition 'Correct accept/reject call at 80 µm (reject at or above)' --report handoff.md
+```
+
+```text
+Scored 48 parts at a reject threshold of 80 µm.
+Wrote pairs.csv
+Alpha spending: First crossing favors A at data pair 30.
+Wrote report to handoff.md
+```
+
+The report records the Crosslook version, both vision versions, and all three planned checks. Its two rows use different denominators.
+
+| Summary | Parts or cases | Case ID at crossing | Disagreements | A successes | A success rate (%) | B successes | B success rate (%) | A minus B (percentage points) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| First crossing | 30 | BRK-41030 | 10 | 27 | 90.00 | 17 | 56.67 | 33.33 |
+| Full file | 48 |  | 15 | 41 | 85.42 | 32 | 66.67 | 18.75 |
+
+Use `--report handoff.csv` for the same summary in a spreadsheet. Each command writes one new file. For numeric or date-like IDs, import the ID column as text in Excel to keep the original characters. The full-file row describes all cases, including those after the first crossing.
+
+The conversion template reads `qa_completed_utc`, `serial_no`, `metrology_burr_um`, `vision_v27_burr_um`, and `vision_v28_burr_um`. Header case and spaces are accepted. Quote readings with thousands separators and use a decimal point. The template skips blank lines and sorts by QA completion time. Use ISO timestamps, `YYYY-MM-DD`, or `M/D/YYYY` with optional 24-hour time. Times without an offset are UTC. Ties keep input order.
+
+Save the quality checks separately. The output gives each version's counts and denominators for missed rejects and false rejects. Each error row keeps the original part ID and any `line`, `shift`, and `sku` fields.
+
+```sh
+node scripts/vision-pairs.mjs examples/vision-burr-inspection.csv --threshold-um 80 --errors --output quality-errors.csv
+```
+
+```text
+v2.8 missed 5 of 16 rejects and falsely rejected 2 of 32 passes. v2.7 missed 2 of 16 rejects and falsely rejected 14 of 32 passes at 80 µm.
+Wrote quality-errors.csv
+```
+
+Use `--output quality-errors.md` with `--errors` for a Markdown table. Review the missed rejects and false rejects with the usual release checks.
+
 ## Plan with a case budget
 
 This example has 40% pilot disagreement, an eight-point accuracy gain, and a budget of 250 paired cases.

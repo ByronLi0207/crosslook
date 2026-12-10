@@ -46,6 +46,7 @@ cd crosslook
 | Replay cases with IDs | `npx github:ByronLi0207/crosslook --horizon 10 --stride 2 --pairs examples/inspection-cases.csv` | [Replay with case IDs](docs/guide.md#replay-with-case-ids) |
 | Replay NOAA water levels | `npx github:ByronLi0207/crosslook --horizon 493 --stride 25 --pairs battery-pairs.csv` | [The Battery case](docs/case-battery.md) |
 | Save the observed looks | `npx github:ByronLi0207/crosslook --example --replay-csv > replay.csv` | [Export a replay](docs/guide.md#export-a-design-or-a-replay) |
+| Save a paired replay report | `npx github:ByronLi0207/crosslook --pairs pairs.csv --rule spending --horizon 15 --stride 5 --a-name v2.8 --b-name v2.7 --report handoff.md` | [Archive a paired replay](docs/guide.md#archive-a-paired-replay) |
 | Open the browser preview | `npm start` | [Quick start](docs/guide.md#quick-start) |
 
 Run the budget command without `--csv` to see the chance of reaching the horizon and power by the case cap.
