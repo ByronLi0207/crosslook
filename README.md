@@ -2,6 +2,8 @@
 
 Crosslook helps you compare two systems tested on the same cases. It shows how checking results early changes the chance of a false positive, and when each rule would have stopped on a recorded sequence.
 
+[Open the calculator](https://byronli0207.github.io/crosslook/).
+
 ![The default design has a 22.73% false-positive risk when testing at each discordance through 100 discordances, and 3.52% with one final test.](assets/crosslook.png)
 
 ## Run the comparison
