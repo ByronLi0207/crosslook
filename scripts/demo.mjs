@@ -25,7 +25,8 @@ const help = `Usage: crosslook [options]
   --example           Replay the built-in example
   --csv               Write the design and per-look cutoffs as CSV
   --replay-csv        Write the replay as CSV. Requires --pairs or --example.
-  --report <file>     Save a paired handoff to a new .md or .csv file. Requires --pairs.
+  --report <file>     Save a paired report to a new .md or .csv file.
+                      Requires --pairs, --rule, --a-name, and --b-name.
   --rule <rule>       Report the prespecified rule: fixed, naive, spending, or anytime
   --a-name <name>     Name or version of system A for the report
   --b-name <name>     Name or version of system B for the report

@@ -18,6 +18,9 @@ export function reportOptions(values) {
   if (!Object.hasOwn(POLICY_LABELS, rule)) {
     throw new Error(`--rule must be one of ${Object.keys(POLICY_LABELS).join(', ')}.`);
   }
+  if (aName === undefined || bName === undefined) {
+    throw new Error('--report requires both --a-name and --b-name. Give each system a name or version.');
+  }
   const scoreDefinition = score ?? 'Success as coded in the input';
   for (const [flag, value] of [['--a-name', aName], ['--b-name', bName], ['--score-definition', scoreDefinition]]) {
     if (!value?.trim() || /[\r\n]/.test(value)) throw new Error(`${flag} requires nonblank text on one line.`);

@@ -154,6 +154,17 @@ test('CLI names the paired file and locates invalid case_id CSV fields', t => {
   }
 });
 
+test('CLI lists both missing paired headers and explains how to keep the ID', t => {
+  const input = sampleFile(t, 'id,model_a_correct,model_b_correct\n001,1,0\n');
+  const result = run('--pairs', input);
+  assert.equal(result.status, 1, result.stdout);
+  assert.equal(result.stdout, '');
+  assert.ok(result.stderr.includes(JSON.stringify(input)), result.stderr);
+  assert.match(result.stderr, /Line 1: missing required headers a and b\./);
+  assert.match(result.stderr, /Rename the outcome columns to a and b\. If you have an ID column, rename it to case_id\./);
+  assert.match(result.stderr, /"case_id,a,b"/);
+});
+
 test('CLI rejects duplicate case IDs unless reuse is confirmed', t => {
   const input = sampleFile(t, 'a,b,case_id\r\n1,0,INSP-0007\r\n\r\n' + '1,0,"INSP-0007"\r\n'.repeat(5));
   const flags = ['--horizon', '6', '--stride', '6', '--pairs', input];

@@ -443,15 +443,19 @@ export function parsePairsCsv(text, { allowDuplicateCaseIds = false } = {}) {
   if (headerIndex === -1) throw new SyntaxError('Line 1, column 1: missing CSV header a,b.');
   const headerLine = headerIndex + 1;
   const header = readPairFields(lines[headerIndex], headerLine).map(field => field.trim().toLowerCase().replace(/\s+/g, '_'));
+  if (PAIR_COLUMNS.every(name => !header.includes(name))) {
+    throw new SyntaxError(`Line ${headerLine}: missing required headers a and b. Rename the outcome columns to a and b. `
+      + `If you have an ID column, rename it to case_id. ${PAIR_HEADER_HELP} Separate fields with commas.`);
+  }
   const columns = header[0] === 'case_id' ? ID_FIRST_COLUMNS
     : header[2] === 'case_id' ? ID_LAST_COLUMNS : PAIR_COLUMNS;
-  if (header.length > columns.length) {
-    throw extraPairField(headerLine, columns.length, PAIR_HEADER_EXTRA);
-  }
   for (const [column, name] of columns.entries()) {
     if (header[column] !== name) {
       throw new SyntaxError(`${pairFieldLocation(headerLine, column, name)}: expected header ${name}. ${PAIR_HEADER_HELP}`);
     }
+  }
+  if (header.length > columns.length) {
+    throw extraPairField(headerLine, columns.length, PAIR_HEADER_EXTRA);
   }
 
   const pairs = [];

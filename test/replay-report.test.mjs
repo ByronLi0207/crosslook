@@ -114,9 +114,13 @@ test('CSV report drops unused crossing fields and keeps an explicit duplicate ID
 test('report options require an explicit rule, names, file source and supported destination', t => {
   const { directory, input, args } = batch(t, 'a,b\n1,0\n');
   const output = join(directory, 'handoff.md');
+  const reportFlags = ['--rule', 'anytime', '--report', output];
+  const requiredNames = /--report requires both --a-name and --b-name/;
   for (const [flags, message] of [
     [[...args, ...names, '--report', output], /--rule must be one of/],
-    [[...args, '--rule', 'spending', '--report', output], /--a-name requires/],
+    [[...args, ...reportFlags], requiredNames],
+    [[...args, ...reportFlags, ...names.slice(0, 2)], requiredNames],
+    [[...args, ...reportFlags, ...names.slice(2)], requiredNames],
     [[...args, ...names, '--rule', 'spending'], /requires --report/],
     [[...names, '--rule', 'spending', '--report', output, '--example'], /--report requires --pairs/],
     [[...args, ...names, '--rule', 'spending', '--report', output, '--replay-csv'], /Choose one of --csv, --replay-csv, or --report/],
@@ -130,4 +134,10 @@ test('report options require an explicit rule, names, file source and supported 
   }
   assert.deepEqual(readdirSync(directory), ['pairs.csv']);
   assert.equal(readFileSync(input, 'utf8'), 'a,b\n1,0\n');
+});
+
+test('report help lists both required system names', () => {
+  const result = run('--help');
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /--report <file>[^\n]*\n\s+Requires --pairs, --rule, --a-name, and --b-name\./);
 });
