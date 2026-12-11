@@ -5,7 +5,7 @@ import { parseArgs } from 'node:util';
 import {
   alternativeWeightNotice, audit, auditCsv, decodeCsvBytes, DEFAULT_CONFIG, demoPairs, DuplicateCaseIdError, formatPairColumns,
   formatProbability, noCrossingStatus, parseAlternativeDecimal, parseWholeNumber, POLICY_LABELS,
-  readPairsCsv, replay, replayCsv, scaleDecimal,
+  readPairsCsv, replay, replayCsv, scaleDecimal, spreadsheetCsv,
 } from '../docs/engine.mjs';
 import { runPlan } from './plan-example.mjs';
 import { reportOptions, writeReplayReport } from './replay-report.mjs';
@@ -28,6 +28,7 @@ const help = `Usage: crosslook [options]
   --example           Replay the built-in example
   --csv               Write the design and per-look cutoffs as CSV
   --replay-csv        Write the replay as CSV. Requires --pairs or --example.
+  --failures-csv      Write every pair with at least one failed outcome as CSV. Requires --pairs.
   --report <file>     Save a paired report to a new .md or .csv file.
                       Requires --pairs, --rule, --a-name, and --b-name.
   --rule <rule>       Report the prespecified rule: fixed, naive, spending, or anytime
@@ -98,6 +99,32 @@ async function readCsv(filename, kind) {
     if (error.code) throw new Error(`Cannot read the ${kind} CSV (${error.code}).`);
     throw error;
   }
+}
+
+async function readPairInput(values) {
+  const filename = values.pairs;
+  const csv = await readCsv(filename, 'paired');
+  try {
+    return readPairsCsv(csv, {
+      allowDuplicateCaseIds: values['allow-duplicate-case-ids'],
+      columns: { a: values['a-column'], b: values['b-column'], case_id: values['id-column'] },
+    });
+  } catch (error) {
+    const override = error instanceof DuplicateCaseIdError
+      ? ' If you intend to count each row separately, use --allow-duplicate-case-ids.' : '';
+    throw new Error(`${JSON.stringify(filename)}: ${error.message}${override}`, { cause: error });
+  }
+}
+
+function failuresCsv(pairs) {
+  const header = ['data_pair_index', 'a', 'b'];
+  if (pairs[0].length > 2) header.push('case_id');
+  const rows = [header];
+  for (const [index, pair] of pairs.entries()) {
+    const [a, b] = pair;
+    if (a === 0 || b === 0) rows.push([index + 1, ...pair]);
+  }
+  return spreadsheetCsv(rows);
 }
 
 function decimalLabel(value) {
@@ -262,6 +289,7 @@ async function main() {
       example: { type: 'boolean' },
       csv: { type: 'boolean' },
       'replay-csv': { type: 'boolean' },
+      'failures-csv': { type: 'boolean' },
       report: { type: 'string' },
       rule: { type: 'string' },
       'a-name': { type: 'string' },
@@ -285,13 +313,24 @@ async function main() {
   if (values['replay-csv'] && !values.example && values.pairs === undefined) {
     throw new Error('--replay-csv requires --pairs FILE or --example.');
   }
-  const allowDuplicateCaseIds = values['allow-duplicate-case-ids'];
-  if (allowDuplicateCaseIds && values.pairs === undefined) {
+  if (values['failures-csv']) {
+    if (values.csv || values['replay-csv'] || values.report !== undefined) {
+      throw new Error('Choose one of --csv, --replay-csv, --report, or --failures-csv.');
+    }
+    if (values.pairs === undefined) throw new Error('--failures-csv requires --pairs FILE.');
+  }
+  if (values['allow-duplicate-case-ids'] && values.pairs === undefined) {
     throw new Error('--allow-duplicate-case-ids requires --pairs FILE.');
   }
   const mappingFlag = ['a-column', 'b-column', 'id-column'].find(flag => values[flag] !== undefined);
   if (mappingFlag && values.pairs === undefined) throw new Error(`--${mappingFlag} requires --pairs FILE.`);
   const report = reportOptions(values);
+  if (values['failures-csv']) {
+    const { pairs, columns } = await readPairInput(values);
+    console.error(`Input columns: ${formatPairColumns(columns)}.`);
+    process.stdout.write(failuresCsv(pairs));
+    return;
+  }
 
   const config = {
     horizon: parseWholeNumber(values.horizon ?? DEFAULT_CONFIG.horizon, 'Horizon'),
@@ -300,20 +339,7 @@ async function main() {
     alternative: parseAlternativeDecimal(values.alternative ?? DEFAULT_CONFIG.alternative),
   };
   const result = audit(config);
-  let input = null;
-  if (values.pairs !== undefined) {
-    const csv = await readCsv(values.pairs, 'paired');
-    try {
-      input = readPairsCsv(csv, {
-        allowDuplicateCaseIds,
-        columns: { a: values['a-column'], b: values['b-column'], case_id: values['id-column'] },
-      });
-    } catch (error) {
-      const override = error instanceof DuplicateCaseIdError
-        ? ' If you intend to count each row separately, use --allow-duplicate-case-ids.' : '';
-      throw new Error(`${JSON.stringify(values.pairs)}: ${error.message}${override}`, { cause: error });
-    }
-  }
+  const input = values.pairs === undefined ? null : await readPairInput(values);
   const notice = alternativeWeightNotice(result.config.alternative);
   if (notice) {
     const message = values.details ? notice : 'The alternative is so close to 0 or 1 that a win probability rounds to an endpoint. Use --details for how this affects the calculation.';

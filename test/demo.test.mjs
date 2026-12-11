@@ -68,6 +68,36 @@ test('CLI replay CSV records reached looks, observed statistics and inclusive po
   assert.deepEqual(find('fixed', '10').slice(6), ['false', '', '', '', '', '1', '9', '']);
 });
 
+test('CLI exports every paired failure in file order for follow-up', t => {
+  const input = sampleFile(t, 'Count Line,System Match,v1_correct,b,v2_correct\r\n'
+    + '0006,TRUE,FALSE,1,0\r\n'
+    + '0007,TRUE,FALSE,0,1\r\n'
+    + '\r\n'
+    + '"BIN, ""cold""",FALSE,TRUE,0,1\r\n'
+    + '0009,FALSE,TRUE,1,0\r\n');
+  const flags = ['--pairs', input, '--id-column', 'Count Line', '--a-column', 'System Match', '--failures-csv'];
+  const result = run(...flags, '--horizon', '1');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, 'Input columns: A = "System Match", B = "b", case ID = "Count Line".\n');
+  assert.equal(result.stdout, '\uFEFFdata_pair_index,a,b,case_id\r\n'
+    + '2,1,0,0007\r\n3,0,0,"BIN, ""cold"""\r\n4,0,1,0009\r\n');
+
+  const clean = sampleFile(t, 'a,b\nyes,pass\n');
+  const cleanResult = run('--failures-csv', '--pairs', clean);
+  assert.equal(cleanResult.status, 0, cleanResult.stderr);
+  assert.equal(cleanResult.stdout, '\uFEFFdata_pair_index,a,b\r\n');
+
+  for (const conflict of [['--csv'], ['--replay-csv'], ['--report', 'handoff.md']]) {
+    const rejected = run(...flags, ...conflict);
+    assert.equal(rejected.status, 1, rejected.stdout);
+    assert.equal(rejected.stdout, '');
+    assert.match(rejected.stderr, /Choose one of .*--failures-csv/);
+  }
+  const missing = run('--failures-csv', '--example');
+  assert.equal(missing.status, 1, missing.stdout);
+  assert.match(missing.stderr, /--failures-csv requires --pairs FILE/);
+});
+
 test('CLI ignores extra named fields and prefers exact paired headers over aliases', t => {
   const input = sampleFile(t, 'sample_id,v1_correct,Note,v2_correct,case_id,b,a,Timestamp\r\n'
     + 'ignore,unscored,"batch, ""north""",unscored,001,0,1,\r\n'

@@ -471,6 +471,20 @@ In the browser, **Download replay CSV** saves the observed results along with th
 node scripts/demo.mjs --replay-csv --horizon 10 --stride 2 --pairs docs/replay-pairs.csv > replay.csv
 ```
 
+For a follow-up list, `--failures-csv` exports every case with a `0` in either outcome, including `0,0`, across the full input in order. The one-based `data_pair_index` skips blank lines and `case_id` is included when supplied (import it as text to preserve leading zeros).
+
+```sh
+node scripts/demo.mjs --pairs examples/inspection-cases.csv --failures-csv > follow-up.csv
+sed -n '1,2p;8,9p' follow-up.csv
+```
+
+```csv
+data_pair_index,a,b,case_id
+2,1,0,INSP-10422
+8,0,1,INSP-10428
+9,0,0,INSP-10429
+```
+
 Use one export flag per CLI invocation. You can also export from the command fetched by `npx`.
 
 ```sh
