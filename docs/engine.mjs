@@ -358,48 +358,19 @@ export function audit(options) {
   return { config, looks, policies };
 }
 
-const PAIR_COLUMNS = ['a', 'b'];
-const ID_FIRST_COLUMNS = ['case_id', ...PAIR_COLUMNS];
-const ID_LAST_COLUMNS = [...PAIR_COLUMNS, 'case_id'];
-const PAIR_HEADER_HELP = 'Use "a,b", "case_id,a,b" or "a,b,case_id" as the header.';
-const PAIR_HEADER_EXTRA = 'Keep only the a,b columns and optional case_id.';
+const PAIR_HEADER_ALIASES = { a: 'v1_correct', b: 'v2_correct', case_id: 'sample_id' };
+const PAIR_COLUMN_FLAGS = { a: '--a-column', b: '--b-column', case_id: '--id-column' };
+const PAIR_OUTCOMES = new Map([
+  ['0', 0], ['false', 0], ['no', 0], ['fail', 0],
+  ['1', 1], ['true', 1], ['yes', 1], ['pass', 1],
+]);
 
 function pairFieldLocation(lineNumber, column, name) {
   return `Line ${lineNumber}, column ${column + 1}${name ? ` (${name})` : ''}`;
 }
 
-function extraPairField(lineNumber, column, repair) {
-  return new SyntaxError(`${pairFieldLocation(lineNumber, column)}: extra field. ${repair}`);
-}
-
-function readPairFields(line, lineNumber, columns) {
-  const fields = [];
-  // Consume one field at a time so a comma inside quotes does not shift the column.
-  const pattern = /(?:\s*"((?:[^"]|"")*)"\s*|([^",]*))(,|$)/y;
-  const maxFields = columns?.length ?? ID_LAST_COLUMNS.length;
-  for (let column = 0; column < maxFields; column++) {
-    const match = pattern.exec(line);
-    if (!match) {
-      throw new SyntaxError(`${pairFieldLocation(lineNumber, column, columns?.[column])}: malformed quoted field. Keep the field on one line, enclose it in double quotes, and double any quotes inside it.`);
-    }
-    fields.push(match[1]?.replaceAll('""', '"') ?? match[2]);
-    if (!match[3]) {
-      if (columns && fields.length < maxFields) {
-        const missing = columns[fields.length];
-        throw new SyntaxError(`${pairFieldLocation(lineNumber, fields.length, missing)}: missing field. Add the ${missing} value and separate fields with commas.`);
-      }
-      break;
-    }
-    if (fields.length === maxFields) {
-      const repair = columns ? `Keep only the ${columns.join(',')} columns.` : PAIR_HEADER_EXTRA;
-      throw extraPairField(lineNumber, fields.length, repair);
-    }
-  }
-  return fields;
-}
-
 export function readCsvFields(line, malformedField) {
-  const pattern = /(?:[ \t]*"((?:[^"]|"")*)"[ \t]*|([^",]*))(,|$)/y;
+  const pattern = /(?:\s*"((?:[^"]|"")*)"\s*|([^",]*))(,|$)/y;
   const fields = [];
   while (true) {
     const match = pattern.exec(line);
@@ -436,31 +407,66 @@ export function decodeCsvBytes(bytes, { ignoreBOM = false } = {}) {
 
 export class DuplicateCaseIdError extends SyntaxError {}
 
-export function parsePairsCsv(text, { allowDuplicateCaseIds = false } = {}) {
+function readPairFields(line, lineNumber, headers) {
+  return readCsvFields(line, column => new SyntaxError(
+    `${pairFieldLocation(lineNumber, column, headers?.[column])}: malformed quoted field. Keep the field on one line, enclose it in double quotes, and double any quotes inside it.`
+  ));
+}
+
+function findPairColumn(role, requested, headers, normalized, lineNumber) {
+  const flag = PAIR_COLUMN_FLAGS[role];
+  const explicit = requested !== undefined;
+  const name = explicit ? requested.trim() : role;
+  if (!name) throw new SyntaxError(`${flag} requires a nonblank header name.`);
+  const exact = explicit || headers.includes(name);
+  const candidates = exact ? headers : normalized;
+  const key = exact || normalized.includes(name) ? name : PAIR_HEADER_ALIASES[role];
+  const index = candidates.indexOf(key);
+  if (index === -1) {
+    if (explicit) throw new SyntaxError(`Line ${lineNumber}: cannot find ${flag} header ${JSON.stringify(name)}.`);
+    return index;
+  }
+  const duplicate = candidates.indexOf(key, index + 1);
+  if (duplicate !== -1) {
+    const first = JSON.stringify(headers[index]);
+    const second = JSON.stringify(headers[duplicate]);
+    const repair = headers[index] === headers[duplicate] ? `Give one ${first} column a unique header.`
+      : `Select a header with ${flag}.`;
+    throw new SyntaxError(`${pairFieldLocation(lineNumber, duplicate)}: ambiguous ${role} headers ${first} and ${second}. ${repair}`);
+  }
+  return index;
+}
+
+export function formatPairColumns({ a, b, case_id: caseId }) {
+  const outcomes = `A = ${JSON.stringify(a)}, B = ${JSON.stringify(b)}`;
+  return caseId === undefined ? outcomes : `${outcomes}, case ID = ${JSON.stringify(caseId)}`;
+}
+
+export function readPairsCsv(text, { allowDuplicateCaseIds = false, columns = {} } = {}) {
   if (typeof text !== 'string') throw new TypeError('CSV content must be text.');
   const lines = text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/);
   const headerIndex = lines.findIndex(line => line.trim());
   if (headerIndex === -1) throw new SyntaxError('Line 1, column 1: missing CSV header a,b.');
   const headerLine = headerIndex + 1;
-  const header = readPairFields(lines[headerIndex], headerLine).map(field => field.trim().toLowerCase().replace(/\s+/g, '_'));
-  if (PAIR_COLUMNS.every(name => !header.includes(name))) {
-    throw new SyntaxError(`Line ${headerLine}: missing required headers a and b. Rename the outcome columns to a and b. `
-      + `If you have an ID column, rename it to case_id. ${PAIR_HEADER_HELP} Separate fields with commas.`);
+  const headers = readPairFields(lines[headerIndex], headerLine).map(field => field.trim());
+  const normalized = headers.map(name => name.toLowerCase().replace(/\s+/g, '_'));
+  const positions = Object.entries(PAIR_COLUMN_FLAGS).map(([role, flag]) =>
+    ({ role, flag, index: findPairColumn(role, columns[role], headers, normalized, headerLine) }));
+  const missing = positions.filter(({ role, index }) => role !== 'case_id' && index === -1);
+  if (missing.length) {
+    const names = missing.map(({ role }) => role).join(' and ');
+    const flags = missing.map(({ flag }) => flag).join(' and ');
+    const label = missing.length === 1 ? 'header' : 'headers';
+    throw new SyntaxError(`Line ${headerLine}: missing required ${label} ${names}. Use "a,b" as the outcome headers or select them with ${flags}. Use "case_id,a,b" or --id-column to include case IDs.`);
   }
-  const columns = header[0] === 'case_id' ? ID_FIRST_COLUMNS
-    : header[2] === 'case_id' ? ID_LAST_COLUMNS : PAIR_COLUMNS;
-  for (const [column, name] of columns.entries()) {
-    if (header[column] !== name) {
-      throw new SyntaxError(`${pairFieldLocation(headerLine, column, name)}: expected header ${name}. ${PAIR_HEADER_HELP}`);
-    }
-  }
-  if (header.length > columns.length) {
-    throw extraPairField(headerLine, columns.length, PAIR_HEADER_EXTRA);
+  const selected = positions.filter(({ index }) => index !== -1);
+  if (new Set(selected.map(({ index }) => index)).size !== selected.length) {
+    throw new SyntaxError(`Line ${headerLine}: A, B, and case ID must use distinct columns. Check the selected headers.`);
   }
 
   const pairs = [];
-  const aColumn = columns.indexOf('a');
-  const idColumn = columns.indexOf('case_id');
+  const [aColumn, bColumn, idColumn] = positions.map(({ index }) => index);
+  const outcomeColumns = [aColumn, bColumn];
   const firstLineByCaseId = idColumn !== -1 && !allowDuplicateCaseIds ? new Map() : null;
   for (let index = headerLine; index < lines.length; index++) {
     const line = lines[index];
@@ -469,17 +475,24 @@ export function parsePairsCsv(text, { allowDuplicateCaseIds = false } = {}) {
     if (pairs.length === MAX_PAIRS) {
       throw new RangeError(`Line ${lineNumber}, column 1: Use at most ${MAX_PAIRS} pairs.`);
     }
-    const values = readPairFields(line, lineNumber, columns);
-    const pair = [aColumn, aColumn + 1].map(column => {
-      const value = values[column].trim();
-      if (value !== '0' && value !== '1') {
-        throw new SyntaxError(`${pairFieldLocation(lineNumber, column, columns[column])}: expected 0 or 1. Check the original outcome.`);
+    const values = readPairFields(line, lineNumber, headers);
+    if (values.length < headers.length) {
+      const missingHeader = headers[values.length];
+      throw new SyntaxError(`${pairFieldLocation(lineNumber, values.length, missingHeader)}: missing field. Match the number of fields in the header.`);
+    }
+    if (values.length > headers.length) {
+      throw new SyntaxError(`${pairFieldLocation(lineNumber, headers.length)}: extra field. Match the number of fields in the header.`);
+    }
+    const pair = outcomeColumns.map(column => {
+      const value = PAIR_OUTCOMES.get(values[column].trim().toLowerCase());
+      if (value === undefined) {
+        throw new SyntaxError(`${pairFieldLocation(lineNumber, column, headers[column])}: expected 0 or 1, true/false, yes/no, or pass/fail. Check the original outcome.`);
       }
-      return Number(value);
+      return value;
     });
     if (idColumn !== -1) {
       const caseId = values[idColumn];
-      const location = pairFieldLocation(lineNumber, idColumn, 'case_id');
+      const location = pairFieldLocation(lineNumber, idColumn, headers[idColumn]);
       if (!caseId.trim()) {
         throw new SyntaxError(`${location}: missing case ID. Enter the original case ID.`);
       }
@@ -493,7 +506,11 @@ export function parsePairsCsv(text, { allowDuplicateCaseIds = false } = {}) {
     pairs.push(pair);
   }
   if (!pairs.length) throw new SyntaxError(`Line ${headerLine + 1}, column 1: add at least one pair of outcomes after the header.`);
-  return pairs;
+  return { pairs, columns: Object.fromEntries(selected.map(({ role, index }) => [role, headers[index]])) };
+}
+
+export function parsePairsCsv(text, options) {
+  return readPairsCsv(text, options).pairs;
 }
 
 export function demoPairs() {

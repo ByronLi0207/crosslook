@@ -24,6 +24,36 @@ const prefix = '\uFEFF  " Case ID " , A , b\r\n\r\nP-001,1,1\r\nP-002,0,0\r\nP-0
   + Array.from({ length: 7 }, (_, i) => `P-00${i + 5},1,0\r\n`).join('')
   + '"BRK-012, ""north"" | 0007",1,0\r\n';
 
+test('paired reports accept evaluator headers or explicit mappings and common binary outcomes', t => {
+  const rows = [
+    'FALSE,001,TRUE', ' No ,002, YeS ', '"fAiL",003,"PaSs"', '0,004,1',
+    'no,005,pass', 'false,006,yes', 'fail,007,true', 'FALSE,008,TRUE',
+  ];
+  const { directory, input, args } = batch(t, ['v2_correct,sample_id,v1_correct', ...rows, ''].join('\r\n'));
+  for (const [filename, flags, expected] of [
+    ['aliases.md', [], 'A = "v1_correct", B = "v2_correct", case ID = "sample_id"'],
+    ['mapped.md', ['--a-column', 'First result', '--b-column=Second result', '--id-column', 'Run Key'],
+      'A = "First result", B = "Second result", case ID = "Run Key"'],
+  ]) {
+    if (flags.length) writeFileSync(input, ['Second result,Run Key,First result', ...rows, ''].join('\r\n'));
+    const output = join(directory, filename);
+    const result = run(...args, ...names, '--rule', 'spending', '--report', output, ...flags);
+    assert.equal(result.status, 0, result.stderr);
+    const report = readFileSync(output, 'utf8');
+    assert.ok(report.includes(`| Input columns | ${expected.replaceAll('_', '\\_')} |`));
+    assert.ok(report.includes('| First crossing | 8 | 008 | 8 | 8 (100.00%) | 0 (0.00%) | 100.00 |'));
+  }
+  for (const [flags, message] of [
+    [['--example', '--a-column', 'First result'], /--a-column requires --pairs FILE/],
+    [[...args, '--a-column', 'Missing header'], /cannot find.*"Missing header"/i],
+    [[...args, '--a-column', 'First result', '--b-column', 'First result'], /distinct columns/i],
+  ]) {
+    const result = run(...flags);
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, message);
+  }
+});
+
 test('Markdown report gives the stopping snapshot and the full batch separately', t => {
   const { directory, args } = batch(t, prefix + endOfBatch);
   const output = join(directory, 'handoff.md');
@@ -80,7 +110,7 @@ test('report follows the rule selected in advance and can report an unreached fi
   const report = readFileSync(output, 'utf8');
   assert.ok(!report.includes('| First crossing |'));
   assert.ok(report.includes('| Full file | 15 | 9 |'));
-  assert.ok(!report.includes('Case ID'));
+  assert.ok(!report.includes('| Summary | Cases | Case ID |'));
   assert.ok(report.includes('| Score of 1 | Success as coded in the input |'));
 });
 

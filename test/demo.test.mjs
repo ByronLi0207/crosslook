@@ -68,6 +68,24 @@ test('CLI replay CSV records reached looks, observed statistics and inclusive po
   assert.deepEqual(find('fixed', '10').slice(6), ['false', '', '', '', '', '1', '9', '']);
 });
 
+test('CLI ignores extra named fields and prefers exact paired headers over aliases', t => {
+  const input = sampleFile(t, 'sample_id,v1_correct,Note,v2_correct,case_id,b,a,Timestamp\r\n'
+    + 'ignore,unscored,"batch, ""north""",unscored,001,0,1,\r\n'
+    + 'ignore,,,ignored,002,1,0,2026-01-01\r\n');
+  const result = run('--pairs', input, '--horizon', '2', '--replay-csv');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, 'Input columns: A = "a", B = "b", case ID = "case_id".\n');
+  const [header, first, second] = result.stdout.trimEnd().split('\n');
+  assert.match(header, /^horizon,stride,.*first_crossing,case_id$/);
+  assert.match(first, /^2,1,0.05,0.6,fixed,1,true,1,1,.*?,001$/);
+  assert.match(second, /^2,1,0.05,0.6,fixed,2,true,2,1,.*?,002$/);
+
+  const ambiguous = sampleFile(t, 'v1_correct,V1 Correct,b\n1,0,0\n');
+  const rejected = run('--pairs', ambiguous, '--replay-csv');
+  assert.equal(rejected.status, 1, rejected.stdout);
+  assert.match(rejected.stderr, /ambiguous.*v1_correct.*V1 Correct.*--a-column/i);
+});
+
 test('CLI replays case IDs in either column position and matches the first crossing found by enumeration', t => {
   const cases = [
     ['CMP-0001', 1, 0],
@@ -142,8 +160,7 @@ test('CLI names the paired file and locates invalid case_id CSV fields', t => {
     ['case_id,a,b\r\nCMP-001,1,0\r\n\r\n" ",0,1\r\n', /Line 4, column 1 \(case_id\).*\b(?:add|enter|provide|use)\b/i],
     ['a,b,case_id\n1,0\n', /Line 2, column 3 \(case_id\).*missing field/i],
     ['case_id,a,b\nCMP-001,"1,000",0\n', /Line 2, column 2 \(a\).*expected 0 or 1/i],
-    ['a,b,case_id,status\n1,0,CMP-001,active\n', /Line 1, column 4.*extra field.*keep only/i],
-    ['a,b,case_id\n1,0,CMP-001,active\n', /Line 2, column 4.*extra field.*keep only/i],
+    ['a,b,case_id\n1,0,CMP-001,active\n', /Line 2, column 4.*extra field.*number of fields in the header/i],
   ]) {
     const input = sampleFile(t, contents);
     const result = run('--replay-csv', '--horizon', '8', '--pairs', input);
@@ -161,7 +178,8 @@ test('CLI lists both missing paired headers and explains how to keep the ID', t 
   assert.equal(result.stdout, '');
   assert.ok(result.stderr.includes(JSON.stringify(input)), result.stderr);
   assert.match(result.stderr, /Line 1: missing required headers a and b\./);
-  assert.match(result.stderr, /Rename the outcome columns to a and b\. If you have an ID column, rename it to case_id\./);
+  assert.match(result.stderr, /select them with --a-column and --b-column/);
+  assert.match(result.stderr, /--id-column to include case IDs/);
   assert.match(result.stderr, /"case_id,a,b"/);
 });
 
@@ -441,5 +459,5 @@ test('CLI names the oversized paired file and explains how to prepare a smaller 
   assert.equal(result.status, 1);
   assert.equal(result.stdout, '');
   assert.ok(result.stderr.includes(`The paired CSV ${JSON.stringify(input)} exceeds the 4 MiB limit.`));
-  assert.match(result.stderr, /Export a smaller CSV with one row per matched case\. Keep only the a, b, and optional case_id columns\./);
+  assert.match(result.stderr, /Export a smaller CSV with one row per matched case\. You can omit unused columns to reduce its size\./);
 });

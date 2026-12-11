@@ -140,7 +140,7 @@ async function checkCsvImport(page) {
   assert.match(await page.locator('#crossing-cards [data-policy="spending"]').innerText(), /No rejection yet/);
   await file.setInputFiles({
     name: 'invalid.csv', mimeType: 'text/csv',
-    buffer: Buffer.from('a,b\n1,0\nno,0\n'),
+    buffer: Buffer.from('a,b\n1,0\nunknown,0\n'),
   });
   await page.locator('#replay-error').filter({ hasText: /Line 3, column 1 \(a\).*0 or 1/ }).waitFor();
   assert.match(await page.locator('#source-label').innerText(), /early\.csv/);
@@ -151,10 +151,13 @@ async function checkCsvImport(page) {
 
   await file.setInputFiles({
     name: 'spreadsheet.csv', mimeType: 'text/csv',
-    buffer: Buffer.from('\uFEFF\r\n A , " B " \r\n1,0\r\n\r\n1,1\r\n0,1\r\n'),
+    buffer: Buffer.from('\uFEFF\r\n sample_id , " v1_correct " , source , v2_correct \r\n'
+      + '0001,TRUE,"team, internal",FALSE\r\n\r\n0002,yes,,pass\r\n0003,fail,notes,TrUe\r\n'),
   });
   await page.getByText('Loaded: spreadsheet.csv', { exact: true }).waitFor();
   assert.equal(await page.locator('#replay-error').isVisible(), false);
+  assert.equal(await page.locator('#input-columns').innerText(),
+    'Input columns: A = "v1_correct", B = "v2_correct", case ID = "sample_id".');
   const replay = await downloadReplay(page);
   const firstLooks = replay.toString('utf8').split('\n').slice(1, 3);
   assert.deepEqual(firstLooks.map(row => row.split(',').slice(5, 9)), [
@@ -165,7 +168,7 @@ async function checkCsvImport(page) {
     name: 'missing-outcome.csv', mimeType: 'text/csv',
     buffer: Buffer.from('\uFEFF A , " B " \r\n1,0\r\n\r\n1,\r\n'),
   });
-  await page.locator('#replay-error').filter({ hasText: /Line 4, column 2 \(b\).*0 or 1/ }).waitFor();
+  await page.locator('#replay-error').filter({ hasText: /Line 4, column 2 \(B\).*0 or 1/ }).waitFor();
   assert.match(await page.locator('#source-label').innerText(), /spreadsheet\.csv/);
   assert.deepEqual(await downloadReplay(page), replay);
 
@@ -212,6 +215,7 @@ async function checkCaseIdImport(page, file) {
 
 async function checkDuplicateCaseIdImport(page, file) {
   const source = page.locator('#source-label');
+  const columns = page.locator('#input-columns');
   const previousSource = await source.innerText();
   const input = {
     name: 'duplicate-id.csv', mimeType: 'text/csv',
@@ -239,6 +243,15 @@ async function checkDuplicateCaseIdImport(page, file) {
   await page.locator('#export-design').filter({ hasText: '7 discordant pairs' }).waitFor();
   assert.equal(await page.locator('#design-error').isVisible(), false);
   assert.equal(await source.innerText(), 'Loaded: duplicate-id.csv');
+  const expectedColumns = 'Input columns: A = "a", B = "b", case ID = "case_id".';
+  assert.equal(await columns.innerText(), expectedColumns);
+
+  await page.getByRole('button', { name: 'Load crossing example' }).click();
+  await source.filter({ hasText: 'Loaded: Crossing example' }).waitFor();
+  assert.equal(await columns.isVisible(), false);
+  await page.getByRole('button', { name: 'Undo example', exact: true }).click();
+  assert.equal(await source.innerText(), 'Loaded: duplicate-id.csv');
+  assert.equal(await columns.innerText(), expectedColumns);
 }
 
 async function checkPrecision(page) {

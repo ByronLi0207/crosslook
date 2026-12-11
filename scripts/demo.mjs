@@ -3,9 +3,9 @@ import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import {
-  alternativeWeightNotice, audit, auditCsv, decodeCsvBytes, DEFAULT_CONFIG, demoPairs, DuplicateCaseIdError, formatProbability,
-  noCrossingStatus, parseAlternativeDecimal, parsePairsCsv, parseWholeNumber, POLICY_LABELS,
-  replay, replayCsv, scaleDecimal,
+  alternativeWeightNotice, audit, auditCsv, decodeCsvBytes, DEFAULT_CONFIG, demoPairs, DuplicateCaseIdError, formatPairColumns,
+  formatProbability, noCrossingStatus, parseAlternativeDecimal, parseWholeNumber, POLICY_LABELS,
+  readPairsCsv, replay, replayCsv, scaleDecimal,
 } from '../docs/engine.mjs';
 import { runPlan } from './plan-example.mjs';
 import { reportOptions, writeReplayReport } from './replay-report.mjs';
@@ -20,7 +20,10 @@ const help = `Usage: crosslook [options]
   --stride <n>        Number of discordant pairs between looks (1-1000)
   --alpha <decimal>   False-positive target (0 < alpha < 1)
   --alternative <q>   A-win probability among discordances (0 <= q <= 1)
-  --pairs <file>      Replay a local a,b CSV with optional case_id (up to 100,000 pairs and 4 MiB)
+  --pairs <file>      Replay a local CSV with a,b and optional case_id (up to 100,000 pairs and 4 MiB)
+  --a-column <name>   Use this exact header for outcome A. Requires --pairs.
+  --b-column <name>   Use this exact header for outcome B. Requires --pairs.
+  --id-column <name>  Use this exact header for case IDs. Requires --pairs.
   --allow-duplicate-case-ids  Treat rows with repeated case IDs as separate observations. Requires --pairs.
   --example           Replay the built-in example
   --csv               Write the design and per-look cutoffs as CSV
@@ -36,6 +39,7 @@ const help = `Usage: crosslook [options]
 
 Defaults: horizon 100, stride 1, alpha 0.05, alternative 0.60.
 Use crosslook plan --help to plan around a total case budget.
+Paired outcomes accept 0/1, true/false, yes/no, and pass/fail. Extra columns are ignored.
 Replay indices are one-based data-pair numbers. Blank CSV lines are skipped.
 Use crosslook unpaired --help for independent A/B experiments.
 `;
@@ -71,7 +75,7 @@ function parseCliArgs(config) {
 async function readCsv(filename, kind) {
   const sizeError = kind === 'paired'
     ? `The paired CSV ${JSON.stringify(filename)} exceeds the 4 MiB limit. `
-      + 'Export a smaller CSV with one row per matched case. Keep only the a, b, and optional case_id columns.'
+      + 'Export a smaller CSV with one row per matched case. You can omit unused columns to reduce its size.'
     : `The ${kind} CSV exceeds the 4 MiB limit.`;
   try {
     const file = await stat(filename);
@@ -204,16 +208,17 @@ function printDesign(result) {
   console.log('Use --csv > design.csv to save the cutoffs for each look.');
 }
 
-function printReplay(observed, horizon, synthetic) {
+function printReplay(observed, horizon, columns) {
   const {
     aWins, bWins, discordant, firstCrossings, jointSuccesses,
     monitored, monitoredAWins, monitoredBWins, pairCount, rows,
   } = observed;
-  const source = synthetic ? 'Synthetic' : 'Local';
+  const source = columns ? 'Local' : 'Synthetic';
   const lookLabel = rows.length === 1 ? 'scheduled look' : 'scheduled looks';
   console.log(`${source} replay: ${pairCount} pairs, ${discordant} discordant, ${monitored} within the plan, ${rows.length} ${lookLabel} reached.`);
+  if (columns) console.log(`Input columns: ${formatPairColumns(columns)}.`);
   console.log(`Discordant wins in the file: ${aWins} A, ${bWins} B. Discordant wins within the plan: ${monitoredAWins} A, ${monitoredBWins} B.`);
-  if (!synthetic) {
+  if (columns) {
     const aRate = formatProbability((jointSuccesses + aWins) / pairCount);
     const bRate = formatProbability((jointSuccesses + bWins) / pairCount);
     const difference = (100 * (aWins - bWins) / pairCount).toFixed(2);
@@ -230,7 +235,7 @@ function printReplay(observed, horizon, synthetic) {
     }
     console.log(`${label.padEnd(policyColumnWidth)}${status}`);
   }
-  if (!synthetic) console.log('Choosing or changing the plan after seeing outcomes makes the replay exploratory.');
+  if (columns) console.log('Choosing or changing the plan after seeing outcomes makes the replay exploratory.');
   console.log('Use --replay-csv > replay.csv to save the observed looks and cutoffs.');
 }
 
@@ -250,6 +255,9 @@ async function main() {
       alpha: { type: 'string' },
       alternative: { type: 'string' },
       pairs: { type: 'string' },
+      'a-column': { type: 'string' },
+      'b-column': { type: 'string' },
+      'id-column': { type: 'string' },
       'allow-duplicate-case-ids': { type: 'boolean' },
       example: { type: 'boolean' },
       csv: { type: 'boolean' },
@@ -281,6 +289,8 @@ async function main() {
   if (allowDuplicateCaseIds && values.pairs === undefined) {
     throw new Error('--allow-duplicate-case-ids requires --pairs FILE.');
   }
+  const mappingFlag = ['a-column', 'b-column', 'id-column'].find(flag => values[flag] !== undefined);
+  if (mappingFlag && values.pairs === undefined) throw new Error(`--${mappingFlag} requires --pairs FILE.`);
   const report = reportOptions(values);
 
   const config = {
@@ -294,7 +304,10 @@ async function main() {
   if (values.pairs !== undefined) {
     const csv = await readCsv(values.pairs, 'paired');
     try {
-      input = parsePairsCsv(csv, { allowDuplicateCaseIds });
+      input = readPairsCsv(csv, {
+        allowDuplicateCaseIds,
+        columns: { a: values['a-column'], b: values['b-column'], case_id: values['id-column'] },
+      });
     } catch (error) {
       const override = error instanceof DuplicateCaseIdError
         ? ' If you intend to count each row separately, use --allow-duplicate-case-ids.' : '';
@@ -306,11 +319,14 @@ async function main() {
     const message = values.details ? notice : 'The alternative is so close to 0 or 1 that a win probability rounds to an endpoint. Use --details for how this affects the calculation.';
     console.error(`Crosslook: ${message}`);
   }
+  if (input && (values.csv || values['replay-csv'] || report?.format === '.csv')) {
+    console.error(`Input columns: ${formatPairColumns(input.columns)}.`);
+  }
   if (values.csv) {
     process.stdout.write(auditCsv(result));
     return;
   }
-  const observed = input || values.example ? replay(input ?? demoPairs(), result) : null;
+  const observed = input || values.example ? replay(input?.pairs ?? demoPairs(), result) : null;
   if (report) {
     await writeReplayReport(report, result, observed, input);
     return;
@@ -322,7 +338,7 @@ async function main() {
   printDesign(result);
   if (observed) {
     console.log();
-    printReplay(observed, config.horizon, values.example);
+    printReplay(observed, config.horizon, input?.columns);
   }
 }
 

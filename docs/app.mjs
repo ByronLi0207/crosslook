@@ -1,6 +1,6 @@
 import {
-  alternativeWeightNotice, audit, auditCsv, decodeCsvBytes, DEFAULT_CONFIG, demoPairs, DuplicateCaseIdError, formatProbability,
-  MAX_PAIRS, noCrossingStatus, POLICY_LABELS,
+  alternativeWeightNotice, audit, auditCsv, decodeCsvBytes, DEFAULT_CONFIG, demoPairs, DuplicateCaseIdError, formatPairColumns,
+  formatProbability, MAX_PAIRS, noCrossingStatus, POLICY_LABELS,
   replay, replayCsv, scaleDecimal,
 } from './engine.mjs';
 import { AnalysisState, parseDesignDraft } from './analysis-state.mjs';
@@ -193,10 +193,13 @@ function formatCutoffs(lower, upper) {
 }
 
 function showReplay() {
-  const { audit, replay, source } = analysis.current;
+  const { audit, replay, source, columns } = analysis.current;
   const { pairCount, concordant, discordant, aWins, bWins, monitored, monitoredAWins, monitoredBWins, firstCrossings, rows } = replay;
   const horizon = audit.config.horizon;
   byId('source-label').textContent = `Loaded: ${source}`;
+  const inputColumns = byId('input-columns');
+  inputColumns.textContent = columns ? `Input columns: ${formatPairColumns(columns)}.` : '';
+  inputColumns.hidden = columns === undefined;
   const counts = [['Total pairs', pairCount], ['Concordant', concordant], ['Discordant', discordant], ['A wins', aWins], ['B wins', bWins]];
   byId('pair-counts').replaceChildren(...counts.map(([label, value]) => {
     const item = element('div');
@@ -440,23 +443,24 @@ async function readCrossingCsv() {
 async function updateAnalysis(scope, config, input, nextSource, allowDuplicateCaseIds = false) {
   if (analysisPending) return;
   const example = scope === 'example';
+  const uploaded = input instanceof File;
   const errorId = scope === 'design' ? 'design-error' : 'replay-error';
   if (example) readDraft();
   showError(errorId, null);
   setAnalysisPending(scope, true);
   try {
     const auditUpdated = await analysis.apply(scope, nextSource, async () => {
-      if (input instanceof File && input.size > MAX_CSV_BYTES) {
+      if (uploaded && input.size > MAX_CSV_BYTES) {
         throw new RangeError('The CSV exceeds 4 MiB. Keep the outcome columns and any case IDs, or use a shorter sequence.');
       }
       let csv = input;
       if (typeof input === 'function') csv = await input();
-      else if (input instanceof File) csv = decodeCsvBytes(new Uint8Array(await input.arrayBuffer()));
+      else if (uploaded) csv = decodeCsvBytes(new Uint8Array(await input.arrayBuffer()));
       try {
-        const result = await requestAnalysis(config, csv, allowDuplicateCaseIds);
-        return { ...result, csv, allowDuplicateCaseIds };
+        const { columns, ...result } = await requestAnalysis(config, csv, allowDuplicateCaseIds);
+        return { ...result, csv, allowDuplicateCaseIds, columns: uploaded ? columns : undefined };
       } catch (error) {
-        if (!(input instanceof File && error instanceof DuplicateCaseIdError)) throw error;
+        if (!(uploaded && error instanceof DuplicateCaseIdError)) throw error;
         const message = `${input.name}: ${error.message}\n\nReplay with repeated IDs? Each row will count as a separate observation.`;
         if (!window.confirm(message)) throw error;
         const result = await requestAnalysis(config, csv, true);
@@ -472,7 +476,7 @@ async function updateAnalysis(scope, config, input, nextSource, allowDuplicateCa
     showReplay();
   } catch (error) {
     if (scope === 'design') showDesignError(error);
-    else showError(errorId, input instanceof File ? new Error(`${input.name}: ${error.message}`) : error);
+    else showError(errorId, uploaded ? new Error(`${input.name}: ${error.message}`) : error);
   } finally {
     setAnalysisPending(scope, false);
   }

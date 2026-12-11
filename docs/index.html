@@ -180,7 +180,7 @@
         <div class="import-row">
           <div>
             <strong>Open a paired CSV</strong>
-            <p id="csv-help">Use <code>a,b</code> in that order. An optional <code>case_id</code> column can go before or after them. Enter one pair of 0 or 1 outcomes per row in observation order. Use a distinct ID for each case.</p>
+            <p id="csv-help">Use <code>a</code> and <code>b</code> for outcomes and an optional <code>case_id</code>. The headers <code>v1_correct</code>, <code>v2_correct</code>, and <code>sample_id</code> also work. Keep one row per case in observation order with distinct IDs. Outcomes can be 0/1, TRUE/FALSE, yes/no, or pass/fail. Extra columns are ignored.</p>
             <p class="sample-help"><a href="./example-pairs.csv" download>Download example CSV</a> or <a href="./replay-pairs.csv" download>Download crossing example</a>. On each shared case, 1 means a correct prediction and 0 means an incorrect one. When both predictions are wrong, enter <code>0,0</code>.</p>
           </div>
           <div class="replay-actions">
@@ -191,6 +191,7 @@
         <p id="replay-progress" class="analysis-progress" role="status"></p>
         <p id="replay-error" class="error" role="alert" hidden></p>
         <p id="source-label" class="source-label"></p>
+        <p id="input-columns" class="source-label" hidden></p>
         <p id="replay-summary" class="sr-only" role="status"></p>
 
         <h3 class="file-totals-title">Full file totals</h3>

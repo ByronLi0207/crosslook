@@ -1,6 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { basename, extname } from 'node:path';
-import { noCrossingStatus, POLICY_LABELS, scaleDecimal, spreadsheetCsv } from '../docs/engine.mjs';
+import { formatPairColumns, noCrossingStatus, POLICY_LABELS, scaleDecimal, spreadsheetCsv } from '../docs/engine.mjs';
 
 export function reportOptions(values) {
   const { report: output, rule, pairs, 'a-name': aName, 'b-name': bName,
@@ -52,7 +52,7 @@ function markdownTable(columns, rows) {
   return [columns, columns.map(() => '---'), ...rows].map(row => `| ${row.map(field).join(' | ')} |`).join('\n');
 }
 
-export async function writeReplayReport(options, design, observed, pairs) {
+export async function writeReplayReport(options, design, observed, { pairs, columns }) {
   const { output, format, source, rule, aName, bName, score, allowDuplicates } = options;
   const { config: { alpha, stride, horizon }, looks } = design;
   const { pairCount, discordant, jointSuccesses, aWins, bWins, monitored } = observed;
@@ -89,7 +89,7 @@ export async function writeReplayReport(options, design, observed, pairs) {
     if (first) rows.unshift([...csvSnapshot(first), ...metadata.map(() => ''), crossing.aWins, boundary.lower, boundary.upper]);
     content = formatCsv([...csvHeadings, ...metadata.map(([name]) => name), ...crossingHeadings], rows);
   } else {
-    const plan = [...runDetails, ...versions, ...scoring,
+    const plan = [...runDetails, ['Input columns', formatPairColumns(columns)], ...versions, ...scoring,
       ['Planned checks', `Every ${stride} disagreements through ${horizon}, including the final check`],
       ['Checks observed in full file', `${observed.rows.length} of ${looks.length}`]];
     if (allowDuplicates) plan.push(['Repeated case IDs allowed', 'Yes']);

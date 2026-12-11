@@ -307,14 +307,14 @@ test('bounded CSV parser preserves order and explains malformed input', () => {
     [1, 0], [0, 1], [1, 1],
   ]);
   assert.throws(() => parsePairsCsv('a,b\n'), /at least one/i);
-  assert.throws(() => parsePairsCsv('b,a\n1,0'), /header/i);
-  assert.throws(() => parsePairsCsv('a,b\n1,0\n1,yes'), /line 3/i);
+  assert.deepEqual(parsePairsCsv('b,a\n1,0'), [[0, 1]]);
+  assert.throws(() => parsePairsCsv('a,b\n1,0\n1,maybe'), /line 3/i);
   assert.throws(() => parsePairsCsv('a,b\n' + '1,0\n'.repeat(MAX_PAIRS + 1)), /100000|100,000/);
 });
 
-test('paired CSV points to unexpected headers and unrelated columns', () => {
-  assert.throws(() => parsePairsCsv('a,status\n1,0'), /Line 1, column 2 \(b\).*header b/i);
-  assert.throws(() => parsePairsCsv('a,b,ticket\n1,0,"1,000"'), /Line 1, column 3.*keep only the a,b columns/i);
+test('paired CSV points to a missing header and reports unmatched row widths', () => {
+  assert.throws(() => parsePairsCsv('a,status\n1,0'), /Line 1: missing required header b/i);
+  assert.throws(() => parsePairsCsv('a,b,ticket\n1,0'), /Line 2, column 3 \(ticket\).*missing field/i);
 });
 
 test('paired CSV identifies a missing or invalid outcome at its physical line and column', () => {

@@ -61,11 +61,13 @@ export class AnalysisState {
   }
 
   async apply(scope, source, load) {
-    const { audit, observed, csv, allowDuplicateCaseIds = false } = await load();
+    const { audit, observed, csv, columns, allowDuplicateCaseIds = false } = await load();
     const previous = this.current;
     const example = scope === 'example';
+    const inputColumns = scope === 'design' ? previous.columns : columns;
     this.current = {
       audit: audit ?? previous.audit, replay: observed, csv, source,
+      ...(inputColumns && { columns: inputColumns }),
       allowDuplicateCaseIds,
       selectedIndex: audit ? audit.looks.length - 1 : previous.selectedIndex,
       pageIndex: 0,

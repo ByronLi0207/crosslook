@@ -44,6 +44,7 @@ q is the A-win probability among discordances. Power counts rejection in either 
 Use --csv > design.csv to save the cutoffs for each look.
 
 Local replay: 14 pairs, 12 discordant, 10 within the plan, 5 scheduled looks reached.
+Input columns: A = "a", B = "b".
 Discordant wins in the file: 8 A, 4 B. Discordant wins within the plan: 6 A, 4 B.
 Success rates in the file: A 64.29%, B 35.71%. A minus B: 28.57 percentage points.
 Final look only   No rejection at observed looks
@@ -54,7 +55,7 @@ Choosing or changing the plan after seeing outcomes makes the replay exploratory
 Use --replay-csv > replay.csv to save the observed looks and cutoffs.
 ```
 
-Use a UTF-8 CSV with `a,b` in that order and an optional `case_id` column. Keep one row per case in observation order and score each outcome as 0 or 1. The limit is 100,000 rows and 4 MiB. A data-pair number starts at one and skips blank lines.
+Use a UTF-8 CSV with one row per case in observation order. The limit is 100,000 rows and 4 MiB. A data-pair number starts at one and skips blank lines. See [paired CSV rules](#work-with-your-own-pairs) for accepted headers and outcome values.
 
 Use `--example` for the built-in replay. `--replay-csv` exits with status 1 unless you select exactly one source with `--pairs FILE` or `--example`. Choose one CSV output per run.
 
@@ -93,6 +94,7 @@ The replay portion of the output shows which case first crossed a cutoff.
 
 ```text
 Local replay: 14 pairs, 12 discordant, 10 within the plan, 5 scheduled looks reached.
+Input columns: A = "a", B = "b", case ID = "case_id".
 Discordant wins in the file: 8 A, 4 B. Discordant wins within the plan: 6 A, 4 B.
 Success rates in the file: A 64.29%, B 35.71%. A minus B: 28.57 percentage points.
 Final look only   No rejection at observed looks
@@ -103,11 +105,11 @@ Choosing or changing the plan after seeing outcomes makes the replay exploratory
 Use --replay-csv > replay.csv to save the observed looks and cutoffs.
 ```
 
-The browser accepts the same files. See [paired CSV rules](#work-with-your-own-pairs) for how to format IDs. Add `--replay-csv > replay.csv` to export the results. The last column contains the case ID for each reached look and is blank at unreached looks.
+You can also open this file in the browser. See [paired CSV rules](#work-with-your-own-pairs) for how to format IDs. Add `--replay-csv > replay.csv` to export the results. The last column contains the case ID for each reached look and is blank at unreached looks.
 
 ## Archive a paired replay
 
-From the repository root, run the first command below to make `pairs.csv` from the bundled inspection export. The report saves the first crossing for the rule you chose in advance, along with the plan and full-file results. For your own ordered pairs, include the original `case_id` for each case. Use `--rule fixed`, `--rule naive`, `--rule spending`, or `--rule anytime` to select the rule. Use `--score-definition` to record what a score of 1 means, including any threshold and units.
+From the repository root, run the first command below to make `pairs.csv` from the bundled inspection export. The report saves the first crossing for the rule you chose in advance, along with the plan and full-file results. For your own ordered pairs, include a column with the original case IDs. Use `--rule fixed`, `--rule naive`, `--rule spending`, or `--rule anytime` to select the rule. Use `--score-definition` to record what a score of 1 means, including any threshold and units.
 
 The [synthetic burr inspection export](../examples/vision-burr-inspection.csv) has 48 stamped parts. The template scores both vision versions against the metrology call. A reading of 80 µm or higher rejects a part. A is v2.8 and B is v2.7.
 
@@ -395,7 +397,32 @@ Run `npm run demo -- --example` to replay the built-in sequence. Repeated peekin
 
 ## Work with your own pairs
 
-Import a UTF-8 CSV with `a,b` in that order, and one pair per row in observation order. Give each system a score of 0 or 1 per case. You can add `case_id` before `a` or after `b`. With this column, give each case a unique ID. Keep leading zeros and quote IDs that contain commas. Header case and surrounding spaces are ignored. Remove unrelated columns before importing. The bundled four-row file includes all four outcomes. [Four-row example CSV](example-pairs.csv).
+Use `a` and `b` for the two outcomes and `case_id` for an optional unique ID. Columns can appear in any order, and unrelated named columns are ignored. Include one field per header in each data row. Give each outcome as `0` or `1`, `true` or `false`, `yes` or `no`, or `pass` or `fail`. Outcome text is case-insensitive. Keep leading zeros and quote IDs that contain commas. [Four-row example CSV](example-pairs.csv).
+
+Automatic matching checks the standard spelling first, then case or spacing variants such as `Case ID`, then the corresponding fallback `v1_correct`, `v2_correct`, or `sample_id`. To select a header in the CLI, pass `--a-column`, `--b-column`, or `--id-column` with the exact header text, quoting names with spaces. The CLI summary, browser replay, and Markdown report show the columns used. CSV commands show them on standard error.
+
+Replay a three-case evaluation export with custom headers and an extra `Suite` column.
+
+```sh
+(
+  export_csv=$(mktemp) || exit 1
+  trap 'rm -f "$export_csv"' EXIT
+  cat > "$export_csv" <<'CSV'
+Sample Key,Current Correct,Baseline Correct,Suite
+0042,TRUE,FALSE,"checkout, smoke"
+0043,pass,fail,checkout
+0044,yes,yes,checkout
+CSV
+  node scripts/demo.mjs --pairs "$export_csv" --horizon 2 --stride 1 \
+    --id-column 'Sample Key' --a-column 'Current Correct' --b-column 'Baseline Correct'
+)
+```
+
+```text
+Local replay: 3 pairs, 2 discordant, 2 within the plan, 2 scheduled looks reached.
+Input columns: A = "Current Correct", B = "Baseline Correct", case ID = "Sample Key".
+Discordant wins in the file: 2 A, 0 B. Discordant wins within the plan: 2 A, 0 B.
+```
 
 For cumulative arm counts, see [Simulate an unpaired A/B plan](#simulate-an-unpaired-ab-plan).
 
@@ -438,7 +465,7 @@ horizon,stride,alpha,alternative,policy,discordances,look_reached,data_pair_inde
 100,1,0.05,0.6,fixed,1,true,2,1,1,1,,,false
 ```
 
-In the browser, **Download replay CSV** saves the observed results along with the schedule and cutoffs in use. If the input has `case_id`, the replay CSV adds that column with the ID of the pair that reached each look. Unreached looks have a blank ID. Export the crossing example from the terminal with this command.
+In the browser, **Download replay CSV** saves the observed results along with the schedule and cutoffs in use. If the input supplies case IDs, the replay CSV adds `case_id` with the ID of the pair that reached each look. Unreached looks have a blank ID. Export the crossing example from the terminal with this command.
 
 ```sh
 node scripts/demo.mjs --replay-csv --horizon 10 --stride 2 --pairs docs/replay-pairs.csv > replay.csv
