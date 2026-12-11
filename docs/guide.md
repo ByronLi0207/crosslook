@@ -401,30 +401,42 @@ Use `a` and `b` for the two outcomes and `case_id` for an optional unique ID. Co
 
 Automatic matching checks the exact standard header first, then case or spacing variants such as `Case ID`, then the corresponding fallback `v1_correct`, `v2_correct`, or `sample_id`. To resolve competing names, rename the intended column to the standard spelling or select it in the CLI with `--a-column`, `--b-column`, or `--id-column`. Pass the exact header text and quote names with spaces. The CLI summary, browser replay, and Markdown report show the columns used. CSV commands show them on standard error.
 
-Replay a three-case evaluation export with custom headers and an extra `Suite` column.
+Test exports can use `Passed` and `Failed` directly. Match rows by test case and configuration, and supply pairs with a recorded outcome in both runs. A status such as `Not Executed` needs review before you include that case.
 
 ```sh
 (
   export_csv=$(mktemp) || exit 1
   trap 'rm -f "$export_csv"' EXIT
   cat > "$export_csv" <<'CSV'
-Sample Key,Current Correct,Baseline Correct,Suite
-0042,TRUE,FALSE,"checkout, smoke"
-0043,pass,fail,checkout
-0044,yes,yes,checkout
+Test Case ID,Candidate Outcome,Baseline Outcome,Configuration
+0042,Passed,Failed,"checkout, smoke"
+0043,Passed,Failed,checkout
+0044,Passed,Passed,checkout
 CSV
   node scripts/demo.mjs --pairs "$export_csv" --horizon 2 --stride 1 \
-    --id-column 'Sample Key' --a-column 'Current Correct' --b-column 'Baseline Correct'
+    --id-column 'Test Case ID' --a-column 'Candidate Outcome' --b-column 'Baseline Outcome'
 )
 ```
 
 ```text
 Local replay: 3 pairs, 2 discordant, 2 within the plan, 2 scheduled looks reached.
-Input columns: A = "Current Correct", B = "Baseline Correct", case ID = "Sample Key".
+Input columns: A = "Candidate Outcome", B = "Baseline Outcome", case ID = "Test Case ID".
 Discordant wins in the file: 2 A, 0 B. Discordant wins within the plan: 2 A, 0 B.
 ```
 
 For cumulative arm counts, see [Simulate an unpaired A/B plan](#simulate-an-unpaired-ab-plan).
+
+For a semicolon-separated paired export, pass `--delimiter semicolon` and quote fields containing semicolons or line breaks. Use the same outcome values as for comma-delimited input. The CSV exports use commas.
+
+```sh
+printf 'Ticket;a;b;Reference reading\n0008;1;0;123,450\n0009;1;1;70,001\n' > meter-reads.csv
+node scripts/demo.mjs --pairs meter-reads.csv --delimiter semicolon --id-column Ticket --failures-csv
+```
+
+```csv
+data_pair_index,a,b,case_id
+1,1,0,0008
+```
 
 If an ID repeats, check the two reported lines and remove the duplicate row or give distinct cases distinct IDs. If distinct cases intentionally share an ID, pass `--allow-duplicate-case-ids` with `--pairs` or confirm that file in the browser. Every row then counts as a separate case.
 
@@ -483,6 +495,19 @@ data_pair_index,a,b,case_id
 2,1,0,INSP-10422
 8,0,1,INSP-10428
 9,0,0,INSP-10429
+```
+
+Use `--group-csv HEADER` for descriptive counts and percentage rates by an exact source header across the full file. Groups are listed in first-seen order, and every row needs a group value. Import the `group` column as text to preserve labels such as route codes with leading zeros.
+
+```sh
+printf 'Lane,a,b\nUrban AM,1,1\nRegional PM,0,1\nUrban AM,1,0\n' > deliveries.csv
+node scripts/demo.mjs --pairs deliveries.csv --group-csv Lane
+```
+
+```csv
+group,pairs,a_successes,b_successes,a_success_pct,b_success_pct,discordant
+Urban AM,2,2,1,100.00,50.00,1
+Regional PM,1,0,1,0.00,100.00,1
 ```
 
 Use one export flag per CLI invocation. You can also export from the command fetched by `npx`.

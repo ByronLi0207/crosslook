@@ -98,6 +98,139 @@ test('CLI exports every paired failure in file order for follow-up', t => {
   assert.match(missing.stderr, /--failures-csv requires --pairs FILE/);
 });
 
+test('CLI exports full-file success rates by service lane', t => {
+  const input = sampleFile(t, 'Shipment,Service Lane,Original On Time,Revised On Time\n'
+    + '0001,Urban AM,true,true\n0002,Regional PM,false,true\n'
+    + '0003,Urban AM,true,false\n0004,Regional PM,false,false\n0005,Regional PM,true,true\n');
+  const result = run('--pairs', input, '--a-column', 'Original On Time', '--b-column', 'Revised On Time',
+    '--id-column', 'Shipment', '--group-csv', 'Service Lane', '--horizon', '1');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, 'Input columns: A = "Original On Time", B = "Revised On Time", case ID = "Shipment", group = "Service Lane".\n');
+  assert.equal(result.stdout, '\uFEFFgroup,pairs,a_successes,b_successes,a_success_pct,b_success_pct,discordant\r\n'
+    + 'Urban AM,2,2,1,100.00,50.00,1\r\nRegional PM,3,1,2,33.33,66.67,1\r\n');
+});
+
+test('CLI replays native Passed and Failed test outcomes', t => {
+  const input = sampleFile(t, 'Test Case ID,Baseline Outcome,Candidate Outcome\n'
+    + 'T-001,Passed,Passed\nT-002,Passed,Failed\nT-003,Failed,Passed\nT-004,Failed,Failed\n');
+  const flags = ['--pairs', input, '--a-column', 'Baseline Outcome', '--b-column', 'Candidate Outcome',
+    '--id-column', 'Test Case ID'];
+  const summary = run(...flags, '--horizon', '2');
+  assert.equal(summary.status, 0, summary.stderr);
+  assert.match(summary.stdout, /Success rates in the file: A 50\.00%, B 50\.00%/);
+  const failures = run(...flags, '--failures-csv');
+  assert.equal(failures.status, 0, failures.stderr);
+  assert.equal(failures.stdout, '\uFEFFdata_pair_index,a,b,case_id\r\n'
+    + '2,1,0,T-002\r\n3,0,1,T-003\r\n4,0,0,T-004\r\n');
+});
+
+test('CLI reads a semicolon export without changing decimal commas or case IDs', t => {
+  const input = sampleFile(t, 'Ticket;Reader A;Reader B;Reference reading;Note\n'
+    + '0008;1;0;123,450;"Confirm; check ""photo"""\n0009;0;0;70,001;"Field\ncheck"\n');
+  const result = run('--pairs', input, '--delimiter', 'semicolon', '--a-column', 'Reader A',
+    '--b-column', 'Reader B', '--id-column', 'Ticket', '--failures-csv');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, 'Input columns: A = "Reader A", B = "Reader B", case ID = "Ticket".\n');
+  assert.equal(result.stdout, '\uFEFFdata_pair_index,a,b,case_id\r\n1,1,0,0008\r\n2,0,0,0009\r\n');
+});
+
+test('CLI grouping handles a single BOM/CRLF pair with exact headers and a quoted label', t => {
+  const input = sampleFile(t, '\uFEFFRoute, Route ,a,b,v1_correct,v2_correct,Notes\r\n'
+    + '"Café, ""East""\r\nDock",wrong,1,0,unused,unused,\r\n');
+  const result = run('--pairs', input, '--group-csv', 'Route');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, 'Input columns: A = "a", B = "b", group = "Route".\n');
+  assert.equal(result.stdout, '\uFEFFgroup,pairs,a_successes,b_successes,a_success_pct,b_success_pct,discordant\r\n'
+    + '"Café, ""East""\r\nDock",1,1,0,100.00,0.00,1\r\n');
+});
+
+test('CLI grouping rejects duplicate, absent and empty group values without a partial CSV', t => {
+  const inputs = [
+    ['a,b,Route,Route\n1,0,Urban,Regional\n', /Line 1, column 4: duplicate --group-csv header "Route"/],
+    ['a,b, Route \n1,0,Urban\n', /cannot find exact --group-csv header "Route"/],
+    ['a,b,Route\r\n1,1,001\r\n0,1," "\r\n', /Line 3, column 3 \(Route\): missing group value/],
+  ];
+  for (const [data, error] of inputs) {
+    const result = run('--pairs', sampleFile(t, data), '--group-csv', 'Route');
+    assert.equal(result.status, 1, result.stderr);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, error);
+  }
+  const input = sampleFile(t, 'a,b,Route\n1,1,Urban\n');
+  const conflicting = run('--pairs', input, '--group-csv', 'Route', '--replay-csv');
+  assert.equal(conflicting.status, 1, conflicting.stderr);
+  assert.equal(conflicting.stdout, '');
+  assert.match(conflicting.stderr, /Use --group-csv on its own/);
+});
+
+test('CLI grouping rounds a percentage exactly halfway to two decimals', t => {
+  const input = sampleFile(t, 'a,b,Route\r\n' + '1,0,007\r\n'.repeat(3) + '0,0,007\r\n'.repeat(3997));
+  const result = run('--pairs', input, '--group-csv', 'Route');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, '\uFEFFgroup,pairs,a_successes,b_successes,a_success_pct,b_success_pct,discordant\r\n'
+    + '007,4000,3,0,0.08,0.00,3\r\n');
+});
+
+test('CLI test outcomes honor exact headers and preserve a single non-ASCII test ID', t => {
+  const input = sampleFile(t, '\uFEFFsample_id,v1_correct,v1_correct,v2_correct,case_id,a,b,Note\r\n'
+    + 'wrong,Failed,Failed,Passed,"Café, 007", PASSED ,fAiLeD,\r\n');
+  const result = run('--pairs', input, '--failures-csv');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, 'Input columns: A = "a", B = "b", case ID = "case_id".\n');
+  assert.equal(result.stdout, '\uFEFFdata_pair_index,a,b,case_id\r\n1,1,0,"Café, 007"\r\n');
+});
+
+test('CLI test outcomes reject missing and nonfinal statuses after a valid pair', t => {
+  for (const outcome of ['', 'Not Executed', 'Passed with warning']) {
+    const input = sampleFile(t, `a,b\r\nPassed,Failed\r\nPassed,${outcome}\r\n`);
+    const result = run('--pairs', input, '--failures-csv');
+    assert.equal(result.status, 1, result.stderr);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /Line 3, column 2 \(b\): expected 0 or 1, .*passed\/failed/);
+  }
+  const input = sampleFile(t, 'v1_correct,V1 Correct,b\nPassed,Failed,Passed\n');
+  const ambiguous = run('--pairs', input, '--failures-csv');
+  assert.equal(ambiguous.status, 1, ambiguous.stderr);
+  assert.equal(ambiguous.stdout, '');
+  assert.match(ambiguous.stderr, /ambiguous a headers "v1_correct" and "V1 Correct"/);
+});
+
+test('CLI semicolon input preserves single-row IDs and group labels with delimiters', t => {
+  const input = sampleFile(t, '\uFEFFcase_id;sample_id;a;b;v1_correct;v2_correct;Route;Reading;Note\r\n'
+    + '"003; Café, ""East""";wrong;Passed;Failed;0;1;"Café; Dock";1,234;\r\n');
+  const flags = ['--pairs', input, '--delimiter', 'semicolon'];
+  const failures = run(...flags, '--failures-csv');
+  assert.equal(failures.status, 0, failures.stderr);
+  assert.equal(failures.stdout, '\uFEFFdata_pair_index,a,b,case_id\r\n1,1,0,"003; Café, ""East"""\r\n');
+  const groups = run(...flags, '--group-csv', 'Route');
+  assert.equal(groups.status, 0, groups.stderr);
+  assert.equal(groups.stdout, '\uFEFFgroup,pairs,a_successes,b_successes,a_success_pct,b_success_pct,discordant\r\n'
+    + 'Café; Dock,1,1,0,100.00,0.00,1\r\n');
+});
+
+test('CLI semicolon input rejects locale decimals in outcomes and mixed separators', t => {
+  const inputs = [
+    ['\uFEFF\r\n', /Line 1, column 1: missing CSV header a;b/],
+    ['a;Note;b\r\n1;"line one\r\nline two";1,0\r\n', /Line 3, column 3 \(b\): expected 0 or 1/],
+    ['a;b;Note\r\n1,0\r\n', /Line 2, column 2 \(b\): missing field.*semicolon/],
+    ['a;b;Note\r\n1;0;"unfinished\r\n', /Line 2, column 3 \(Note\): malformed quoted field.*semicolons/],
+  ];
+  for (const [data, error] of inputs) {
+    const result = run('--pairs', sampleFile(t, data), '--delimiter', 'semicolon', '--failures-csv');
+    assert.equal(result.status, 1, result.stderr);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, error);
+  }
+  const input = sampleFile(t, 'a,b\n1,0\n');
+  const unknown = run('--pairs', input, '--delimiter', 'tab', '--failures-csv');
+  assert.equal(unknown.status, 1, unknown.stderr);
+  assert.equal(unknown.stdout, '');
+  assert.match(unknown.stderr, /Use --delimiter comma or --delimiter semicolon/);
+  const explicitComma = run('--pairs', input, '--delimiter', 'comma', '--failures-csv');
+  assert.equal(explicitComma.status, 0, explicitComma.stderr);
+  assert.equal(explicitComma.stdout, run('--pairs', input, '--failures-csv').stdout);
+});
+
 test('CLI ignores extra named fields and prefers exact paired headers over aliases', t => {
   const input = sampleFile(t, 'sample_id,v1_correct,Note,v2_correct,case_id,b,a,Timestamp\r\n'
     + 'ignore,unscored,"batch, ""north""",unscored,001,0,1,\r\n'

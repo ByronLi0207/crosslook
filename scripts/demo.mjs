@@ -21,6 +21,7 @@ const help = `Usage: crosslook [options]
   --alpha <decimal>   False-positive target (0 < alpha < 1)
   --alternative <q>   A-win probability among discordances (0 <= q <= 1)
   --pairs <file>      Replay a local CSV with a,b and optional case_id (up to 100,000 pairs and 4 MiB)
+  --delimiter <name>  Use comma (default) or semicolon for a paired CSV. Requires --pairs.
   --a-column <name>   Use this exact header for outcome A. Requires --pairs.
   --b-column <name>   Use this exact header for outcome B. Requires --pairs.
   --id-column <name>  Use this exact header for case IDs. Requires --pairs.
@@ -29,6 +30,7 @@ const help = `Usage: crosslook [options]
   --csv               Write the design and per-look cutoffs as CSV
   --replay-csv        Write the replay as CSV. Requires --pairs or --example.
   --failures-csv      Write every pair with at least one failed outcome as CSV. Requires --pairs.
+  --group-csv <name>   Write full-file counts and rates by an exact source header. Requires --pairs.
   --report <file>     Save a paired report to a new .md or .csv file.
                       Requires --pairs, --rule, --a-name, and --b-name.
   --rule <rule>       Report the prespecified rule: fixed, naive, spending, or anytime
@@ -40,7 +42,8 @@ const help = `Usage: crosslook [options]
 
 Defaults: horizon 100, stride 1, alpha 0.05, alternative 0.60.
 Use crosslook plan --help to plan around a total case budget.
-Paired outcomes accept 0/1, true/false, yes/no, and pass/fail. Extra columns are ignored.
+Paired outcomes accept 0/1, true/false, yes/no, pass/fail, and passed/failed.
+Extra columns are ignored unless selected.
 Replay indices are one-based data-pair numbers. Blank CSV lines are skipped.
 Use crosslook unpaired --help for independent A/B experiments.
 `;
@@ -108,6 +111,8 @@ async function readPairInput(values) {
     return readPairsCsv(csv, {
       allowDuplicateCaseIds: values['allow-duplicate-case-ids'],
       columns: { a: values['a-column'], b: values['b-column'], case_id: values['id-column'] },
+      groupBy: values['group-csv'],
+      delimiter: values.delimiter,
     });
   } catch (error) {
     const override = error instanceof DuplicateCaseIdError
@@ -123,6 +128,26 @@ function failuresCsv(pairs) {
   for (const [index, pair] of pairs.entries()) {
     const [a, b] = pair;
     if (a === 0 || b === 0) rows.push([index + 1, ...pair]);
+  }
+  return spreadsheetCsv(rows);
+}
+
+function groupCsv(pairs, groups) {
+  const byGroup = new Map();
+  for (const [index, [a, b]] of pairs.entries()) {
+    const group = groups[index];
+    const counts = byGroup.get(group) ?? { pairs: 0, a: 0, b: 0, discordant: 0 };
+    counts.pairs++;
+    counts.a += a;
+    counts.b += b;
+    counts.discordant += Number(a !== b);
+    byGroup.set(group, counts);
+  }
+  const rows = [['group', 'pairs', 'a_successes', 'b_successes', 'a_success_pct', 'b_success_pct', 'discordant']];
+  for (const [group, counts] of byGroup) {
+    const percent = successes => (Math.round(10_000 * successes / counts.pairs) / 100).toFixed(2);
+    rows.push([group, counts.pairs, counts.a, counts.b,
+      percent(counts.a), percent(counts.b), counts.discordant]);
   }
   return spreadsheetCsv(rows);
 }
@@ -282,6 +307,7 @@ async function main() {
       alpha: { type: 'string' },
       alternative: { type: 'string' },
       pairs: { type: 'string' },
+      delimiter: { type: 'string' },
       'a-column': { type: 'string' },
       'b-column': { type: 'string' },
       'id-column': { type: 'string' },
@@ -290,6 +316,7 @@ async function main() {
       csv: { type: 'boolean' },
       'replay-csv': { type: 'boolean' },
       'failures-csv': { type: 'boolean' },
+      'group-csv': { type: 'string' },
       report: { type: 'string' },
       rule: { type: 'string' },
       'a-name': { type: 'string' },
@@ -319,16 +346,24 @@ async function main() {
     }
     if (values.pairs === undefined) throw new Error('--failures-csv requires --pairs FILE.');
   }
+  const groupBy = values['group-csv'];
+  if (groupBy !== undefined) {
+    if (values.csv || values['replay-csv'] || values['failures-csv'] || values.report !== undefined) {
+      throw new Error('Use --group-csv on its own, without another export option.');
+    }
+    if (values.pairs === undefined) throw new Error('--group-csv requires --pairs FILE.');
+  }
   if (values['allow-duplicate-case-ids'] && values.pairs === undefined) {
     throw new Error('--allow-duplicate-case-ids requires --pairs FILE.');
   }
-  const mappingFlag = ['a-column', 'b-column', 'id-column'].find(flag => values[flag] !== undefined);
+  const mappingFlag = ['a-column', 'b-column', 'id-column', 'delimiter'].find(flag => values[flag] !== undefined);
   if (mappingFlag && values.pairs === undefined) throw new Error(`--${mappingFlag} requires --pairs FILE.`);
   const report = reportOptions(values);
-  if (values['failures-csv']) {
-    const { pairs, columns } = await readPairInput(values);
-    console.error(`Input columns: ${formatPairColumns(columns)}.`);
-    process.stdout.write(failuresCsv(pairs));
+  if (values['failures-csv'] || groupBy !== undefined) {
+    const { pairs, columns, groups } = await readPairInput(values);
+    const groupLabel = groups ? `, group = ${JSON.stringify(groupBy)}` : '';
+    console.error(`Input columns: ${formatPairColumns(columns)}${groupLabel}.`);
+    process.stdout.write(groups ? groupCsv(pairs, groups) : failuresCsv(pairs));
     return;
   }
 
