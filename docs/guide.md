@@ -78,6 +78,7 @@ Repeated peeking first rejects in favor of A at discordance 6, data pair 7, with
 The success rates use every pair in the file, including pairs where both systems succeed or both fail. The percentage-point difference uses the original counts before rounding.
 
 For a replay on public water-level records, see [The Battery case](case-battery.md).
+For two classifiers scored on the same public biopsy records, see [the breast cancer diagnosis case](case-wdbc.md).
 
 ## Replay with case IDs
 
