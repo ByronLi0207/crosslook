@@ -417,7 +417,7 @@ test('CLI distinguishes zero-look, partial, and complete replays', t => {
   }
 });
 
-test('CLI rejects invalid settings and malformed or oversized input before emitting CSV', t => {
+test('CLI rejects invalid settings and malformed input before emitting CSV', t => {
   const input = sampleFile(t, 'a,b\n1,2\n');
   for (const [args, message] of [
     [['--stride', '0'], /stride/i],
@@ -432,9 +432,14 @@ test('CLI rejects invalid settings and malformed or oversized input before emitt
     assert.equal(result.stdout, '');
     assert.match(result.stderr, message);
   }
+});
+
+test('CLI names the oversized paired file and explains how to prepare a smaller replay', t => {
+  const input = sampleFile(t, 'a,b\n1,0\n');
   truncateSync(input, 4 * 1024 * 1024 + 1);
-  const oversized = run('--csv', '--pairs', input);
-  assert.notEqual(oversized.status, 0);
-  assert.equal(oversized.stdout, '');
-  assert.match(oversized.stderr, /4 MiB/);
+  const result = run('--csv', '--pairs', input);
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, '');
+  assert.ok(result.stderr.includes(`The paired CSV ${JSON.stringify(input)} exceeds the 4 MiB limit.`));
+  assert.match(result.stderr, /Export a smaller CSV with one row per matched case\. Keep only the a, b, and optional case_id columns\./);
 });

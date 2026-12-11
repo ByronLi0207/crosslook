@@ -79,6 +79,7 @@ The success rates use every pair in the file, including pairs where both systems
 
 For a replay on public water-level records, see [The Battery case](case-battery.md).
 For two classifiers scored on the same public biopsy records, see [the breast cancer diagnosis case](case-wdbc.md).
+For a comparison of main and stable software branches, see [the nightly test case](case-westermo.md).
 
 ## Replay with case IDs
 

@@ -69,7 +69,10 @@ function parseCliArgs(config) {
 }
 
 async function readCsv(filename, kind) {
-  const sizeError = `The ${kind} CSV exceeds the 4 MiB limit.`;
+  const sizeError = kind === 'paired'
+    ? `The paired CSV ${JSON.stringify(filename)} exceeds the 4 MiB limit. `
+      + 'Export a smaller CSV with one row per matched case. Keep only the a, b, and optional case_id columns.'
+    : `The ${kind} CSV exceeds the 4 MiB limit.`;
   try {
     const file = await stat(filename);
     if (!file.isFile()) throw new TypeError(`The ${kind} CSV must be a regular file.`);
