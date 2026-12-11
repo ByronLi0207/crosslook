@@ -17,7 +17,8 @@ const DEFAULT_COLUMNS = {
 const ORDER_KEYS = ['production_date', 'line', 'shift', 'lot'];
 const ORDER_HEADERS = {
   production_date: ['production_date'], line: ['line', 'press_id'], shift: ['shift', 'production_shift'],
-  lot: ['work_order', 'work_order_lot', 'lot'], quantity: ['planned_parts', 'planned_quantity'],
+  lot: ['work_order', 'work_order_lot', 'lot'],
+  quantity: ['planned_parts', 'planned_quantity', 'qty', 'quantity', 'qty_ordered'],
 };
 const NUMBER = /^\+?(?:(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d*)?|\.\d+)$/;
 const HELP = `Usage: node scripts/vision-pairs.mjs <inspection.csv> --threshold-um <value> --output <file> [--mapping <columns.json>]

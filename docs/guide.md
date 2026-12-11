@@ -302,7 +302,7 @@ Wrote weekly.md
 | --- | --- | --- | --- | --- | --- | --- |
 | 12/8/2026 | P22 | Night | SB-08-P22-N | Missing work order | 72 | 0 |
 
-Use these columns in your work order CSV.
+Use these columns in your work order CSV. Choose one header per field.
 
 | Field | Accepted headers |
 | --- | --- |
@@ -310,7 +310,7 @@ Use these columns in your work order CSV.
 | Line | `Press_ID` or `Line` |
 | Shift | `Production_Shift` or `Shift` |
 | Work order | `Work_Order_Lot`, `Work order`, or `Lot` |
-| Planned parts (optional) | `Planned_Quantity` or `Planned parts` |
+| Planned parts (optional) | `Planned_Quantity`, `Planned parts`, `Qty`, `Quantity`, or `qty_ordered` |
 
 Use one plan row per production date, line, shift, and work order, and one MES row per inspected part. Map `production_date` and `lot` to the MES production day and work order headers. The production day is the day assigned to the shift. For an overnight shift, use the assigned production day even if inspection finishes the next morning. The `time` mapping is optional for the reconciliation and required for a replay.
 

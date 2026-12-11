@@ -124,6 +124,36 @@ test('CSV records short, excess, missing, and unplanned receipts under their ori
   assert.deepEqual(readdirSync(dir).sort(), [...inputFiles, 'weekly.csv'].sort());
 });
 
+test('work order quantity aliases apply planned counts', t => {
+  const dir = workspace(t);
+  const mes = [mesHeader,
+    '2026-12-08,0001,P22,Night,0007,82,82,82',
+    '2026-12-08,0002,P22,Night,0007,72,72,72',
+  ].join('\n');
+  for (const header of ['Qty', 'Quantity', 'qty_ordered']) {
+    const plan = `\uFEFF${orderHeader},${header}\r\n12/8/2026,P22,Night,0007,3\r\n`;
+    const output = `${header}.csv`;
+    const result = fixtures(dir, mes, plan)(output);
+    const path = join(dir, output);
+    assertDestination(result, path);
+    const decision = result.stdout.split(/\r?\n/)[0];
+    assert.match(decision, /^Hold for review: 1 work order needs review\./, `${header}: ${decision}`);
+    assert.match(decision, /Matched 2 of 3 planned parts\./);
+    assert.ok(readReportCsv(path).includes('12/8/2026,P22,Night,0007,Short receipt,3,2'));
+  }
+});
+
+test('work order quantity aliases reject duplicate quantity columns', t => {
+  const dir = workspace(t);
+  const plan = `${orderHeader},Planned_Quantity,Qty\n12/8/2026,P22,Night,0007,1,2\n`;
+  const mes = `${mesHeader}\n2026-12-08,0001,P22,Night,0007,82,82,82\n`;
+  const result = fixtures(dir, mes, plan)('weekly.csv');
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /orders\.csv": Line 1, column 6 \(qty\): duplicate header\. Keep one planned parts column\./);
+  assert.deepEqual(readdirSync(dir).sort(), inputFiles);
+});
+
 test('an order with no planned quantity is matched by presence, and missing orders still hold the release', t => {
   const dir = workspace(t);
   const mes = [mesHeader,
