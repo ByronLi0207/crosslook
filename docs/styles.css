@@ -70,7 +70,7 @@ h1 { font-size: 1.75rem; line-height: 1.25; }
 .intro-copy { max-width: 46rem; margin-top: .4rem; }
 .intro-context { color: var(--muted); font-size: .9rem; margin-top: .4rem; }
 
-.metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1rem; margin-bottom: 1.5rem; }
+.metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1rem; }
 [data-policy="naive"] { --policy: var(--coral); }
 [data-policy="fixed"] { --policy: var(--slate); }
 [data-policy="spending"] { --policy: var(--teal); }
@@ -85,11 +85,16 @@ h1 { font-size: 1.75rem; line-height: 1.25; }
 .workspace {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(238px, 265px);
-  gap: 2rem;
+  grid-template-areas:
+    "metrics metrics"
+    "chart design";
+  gap: 1.5rem 2rem;
   align-items: start;
 }
+.metrics-overview { grid-area: metrics; }
+.chart-card { grid-area: chart; }
 .chart-card, .replay-card, .export-card { min-width: 0; }
-.design-card { border: 1px solid var(--rule); padding: .9rem; background: #f7f7f7; }
+.design-card { grid-area: design; border: 1px solid var(--rule); padding: .9rem; background: #f7f7f7; }
 .chart-heading {
   display: flex;
   align-items: flex-start;
@@ -308,6 +313,7 @@ h1 { font-size: 1.75rem; line-height: 1.25; }
 #replay-details { margin-top: .8rem; border-top: 1px solid var(--rule); padding-top: .55rem; }
 #replay-details summary { width: fit-content; font-size: .86rem; font-weight: 600; }
 .table-note { margin-block: .45rem; }
+.table-scroll-hint { display: none; }
 .table-wrap { max-width: 100%; overflow: auto; }
 table { border-collapse: collapse; width: 100%; min-width: 560px; font-size: .85rem; text-align: left; font-variant-numeric: tabular-nums; }
 th, td { border-bottom: 1px solid var(--rule); padding: .46rem .5rem; }
@@ -333,8 +339,7 @@ footer { margin-top: 2rem; color: var(--muted); border-top: 1px solid var(--rule
   .shell { width: calc(100% - 32px); }
   .metrics, .crossing-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .workspace, .method-section { grid-template-columns: minmax(0, 1fr); }
-  .chart-card { min-width: 0; }
-  .design-card { order: 1; }
+  .workspace { grid-template-areas: "design" "metrics" "chart"; }
   #design-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: .6rem; align-items: center; }
   #design-form .design-label { margin: .45rem 0 0; }
   #design-form > input, .input-unit { margin-top: .5rem; }
@@ -344,6 +349,10 @@ footer { margin-top: 2rem; color: var(--muted); border-top: 1px solid var(--rule
   .preset-controls { text-align: left; }
   .replay-actions { justify-content: flex-start; }
   .pair-counts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (max-width: 591px) {
+  .table-scroll-hint { display: block; }
 }
 
 @media (max-width: 420px) {

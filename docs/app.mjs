@@ -9,6 +9,7 @@ import { renderChart } from './chart.mjs';
 const policyKeys = ['naive', ...Object.keys(POLICY_LABELS).filter(key => key !== 'naive')];
 const number = new Intl.NumberFormat('en-US');
 const statistic = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 6 });
+const percent = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 2 });
 const PAGE_SIZE = 12;
 const MAX_CSV_BYTES = 4 * 1024 * 1024;
 const ANALYSIS_TIMEOUT_MS = 15_000;
@@ -158,7 +159,7 @@ function showAudit() {
   const horizonUnit = horizon === 1 ? 'pair' : 'pairs';
   byId('metrics-title').textContent = `False-positive risk under the null through ${number.format(horizon)} discordant ${horizonUnit}`;
   byId('alternative-weight-notice').textContent = alternativeWeightNotice(alternative);
-  byId('export-design').textContent = `Applied design uses ${number.format(horizon)} discordant pairs, a look stride of ${number.format(stride)}, a ${formatAppliedPercent(alpha)} target and a ${formatAppliedPercent(alternative)} alternative A win rate.`;
+  byId('export-design').textContent = `Applied design uses ${number.format(horizon)} discordant pairs, a look stride of ${number.format(stride)}, a ${formatAppliedPercent(alpha)} target and an alternative A win rate of ${formatAppliedPercent(alternative)}.`;
 }
 
 function describeDesign() {
@@ -325,7 +326,12 @@ function syncForm() {
 }
 
 function formatAppliedPercent(value) {
-  return `${scaleDecimal(value, 2)}%`;
+  const exact = scaleDecimal(value);
+  if (exact.startsWith('0.')) {
+    if (exact < '0.0001') return '<0.01%';
+    if (exact > '0.9999') return '>99.99%';
+  }
+  return percent.format(exact);
 }
 
 function readDraft() {

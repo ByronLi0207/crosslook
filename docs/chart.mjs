@@ -1,5 +1,3 @@
-import { scaleDecimal } from './engine.mjs';
-
 const plotOrder = ['fixed', 'anytime', 'spending', 'naive'];
 const policyColors = {
   naive: '#b93d29',
@@ -47,7 +45,7 @@ export function renderChart(chart, { audit, scenario, selectedIndex }) {
   const { step, top } = yAxis(audit, scenario);
   const left = 43;
   const right = width - 19;
-  const ceiling = 12;
+  const ceiling = scenario === 'null' ? 28 : 12;
   const floor = height - 41;
   const x = (look) => left + look / horizon * (right - left);
   const y = (value) => floor - value / top * (floor - ceiling);
@@ -82,22 +80,24 @@ export function renderChart(chart, { audit, scenario, selectedIndex }) {
   context.fillText('Discordant pairs', (left + right) / 2, height - 7);
 
   if (scenario === 'null') {
-    const targetY = y(Number(alpha));
+    const target = Number(alpha);
+    const targetY = y(target);
+    const legendY = 8;
     context.strokeStyle = '#8e7751';
     context.setLineDash([3, 4]);
     context.beginPath();
     context.moveTo(left, targetY);
     context.lineTo(right, targetY);
+    context.moveTo(left, legendY);
+    context.lineTo(left + 17, legendY);
     context.stroke();
     context.setLineDash([]);
-    const exactLabel = `${scaleDecimal(alpha, 2)}% target`;
-    const label = context.measureText(exactLabel).width <= right - left - 14 ? exactLabel : 'Target';
-    const labelY = targetY - ceiling >= 17 ? targetY - 10 : targetY + 10;
-    context.fillStyle = '#fffef9';
-    context.fillRect(left + 5, labelY - 7, context.measureText(label).width + 5, 14);
+    const labelX = left + 23;
+    const targetLabel = `${axisPercent.format(target)} target`;
+    const label = context.measureText(targetLabel).width <= right - labelX ? targetLabel : 'Target';
     context.fillStyle = '#775d36';
     context.textAlign = 'left';
-    context.fillText(label, left + 7, labelY);
+    context.fillText(label, labelX, legendY);
   }
 
   context.lineJoin = 'round';

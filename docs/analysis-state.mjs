@@ -1,4 +1,6 @@
-import { parseAlternativeDecimal, parseWholeNumber, scaleDecimal } from './engine.mjs';
+import { MAX_HORIZON, parseAlternativeDecimal, parseWholeNumber, scaleDecimal } from './engine.mjs';
+
+const countRange = `1 to ${MAX_HORIZON.toLocaleString('en-US')}`;
 
 function draftForConfig({ horizon, stride, alpha, alternative }) {
   return {
@@ -16,10 +18,14 @@ function parseAlpha(value) {
   return alpha;
 }
 
-function parseField(draft, fieldId, parse) {
+function parseField(draft, fieldId, parse, message) {
   try {
-    return parse(draft[fieldId].trim());
-  } catch (error) {
+    const raw = draft[fieldId].trim();
+    const value = /^[+-]?\d{1,3}(,\d{3})+(\.\d*)?([eE][+-]?\d+)?$/.test(raw)
+      ? raw.replaceAll(',', '') : raw;
+    return parse(value);
+  } catch (cause) {
+    const error = new RangeError(message, { cause });
     error.fieldId = fieldId;
     throw error;
   }
@@ -27,10 +33,14 @@ function parseField(draft, fieldId, parse) {
 
 export function parseDesignDraft(draft) {
   return {
-    horizon: parseField(draft, 'horizon', value => parseWholeNumber(value, 'Horizon')),
-    stride: parseField(draft, 'stride', value => parseWholeNumber(value, 'Look stride')),
-    alpha: parseField(draft, 'alpha', parseAlpha),
-    alternative: parseField(draft, 'alternative', value => parseAlternativeDecimal(value, -2)),
+    horizon: parseField(draft, 'horizon', value => parseWholeNumber(value, 'Horizon'),
+      `For Horizon, enter a whole number from ${countRange}, such as 100 or 1,000.`),
+    stride: parseField(draft, 'stride', value => parseWholeNumber(value, 'Look stride'),
+      `For Look every, enter a whole number from ${countRange}, such as 1 or 10.`),
+    alpha: parseField(draft, 'alpha', parseAlpha,
+      'For the false-positive target, enter a number from 1 to 20. For 5%, enter 5.'),
+    alternative: parseField(draft, 'alternative', value => parseAlternativeDecimal(value, -2),
+      'For the alternative A win rate, enter a number from 0 to 100. For 60%, enter 60.'),
   };
 }
 

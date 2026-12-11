@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Crosslook audits the false-positive cost of peeking at paired binary experiments by counting null paths exactly.">
+  <meta name="description" content="Compare false-positive risk and power for four ways to monitor a paired binary experiment, and replay recorded outcomes.">
   <meta name="theme-color" content="#f7f7f0">
-  <title>Crosslook | The cost of peeking</title>
+  <title>crosslook</title>
   <link rel="icon" type="image/png" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAYUlEQVR4nGNgQALiqrr/6YEZsAF6WY7VEfS2HMURA2U53BGjDhh1wKgDqGnYx448OB51wKgDaO6A798/wPGoA0YdQHMHYLNs1AGjDhjwXEAtPOqAgXfAgHfNBkXndCC75wC07DBS/lJihgAAAABJRU5ErkJggg==">
   <link rel="stylesheet" href="./styles.css">
   <script type="module" src="./app.mjs"></script>
@@ -14,8 +14,8 @@
   <a class="skip-link" href="#main">Skip to the audit</a>
   <header class="masthead">
     <div class="shell masthead-inner">
-      <a class="wordmark" href="./" aria-label="Crosslook home">
-        Crosslook
+      <a class="wordmark" href="./" aria-label="crosslook home">
+        crosslook
       </a>
       <nav aria-label="Main navigation">
         <a href="#replay">Replay</a>
@@ -29,49 +29,88 @@
     <section class="intro" aria-labelledby="headline">
       <h1 id="headline">False-positive risk when you peek at a paired experiment</h1>
       <div class="intro-copy">
-        <p>Compare what happens when you check a paired binary experiment at every look, wait until the end, or use a rule designed for repeated monitoring.</p>
-        <p class="intro-context">Exact null path counts, with probabilities displayed as rounded values. The audit runs entirely in your browser.</p>
-      </div>
-    </section>
-
-    <h2 class="metrics-heading" id="metrics-title">False-positive risk under the null</h2>
-    <p class="metrics-scope">Under the null, A and B are equally likely to win given the prior outcomes and a discordance. The horizon counts discordant pairs. Planning for a total case limit also requires a model for concordances.</p>
-    <section class="metrics" aria-labelledby="metrics-title" id="metrics">
-      <div class="metric" data-policy="naive">
-        <span class="metric-label"></span>
-        <div class="metric-value">
-          <strong data-metric="naive">&mdash;</strong>
-          <span class="ceiling-warning" data-metric-ceiling="naive" hidden>Above target</span>
-        </div>
-        <span class="metric-note">Ordinary p-value at each look</span>
-      </div>
-      <div class="metric" data-policy="fixed">
-        <span class="metric-label"></span>
-        <div class="metric-value">
-          <strong data-metric="fixed">&mdash;</strong>
-          <span class="ceiling-warning" data-metric-ceiling="fixed" hidden>Above target</span>
-        </div>
-        <span class="metric-note">Same p-value, one test</span>
-      </div>
-      <div class="metric" data-policy="spending">
-        <span class="metric-label"></span>
-        <div class="metric-value">
-          <strong data-metric="spending">&mdash;</strong>
-          <span class="ceiling-warning" data-metric-ceiling="spending" hidden>Above target</span>
-        </div>
-        <span class="metric-note">Spreads the error budget across looks</span>
-      </div>
-      <div class="metric" data-policy="anytime">
-        <span class="metric-label"></span>
-        <div class="metric-value">
-          <strong data-metric="anytime">&mdash;</strong>
-          <span class="ceiling-warning" data-metric-ceiling="anytime" hidden>Above target</span>
-        </div>
-        <span class="metric-note">E-process at each look</span>
+        <p>Compare the chance of a false positive and the power to detect a difference when you check a paired experiment once or repeatedly.</p>
+        <p class="intro-context">Set a schedule to compare four testing rules, or replay recorded outcomes to see when each rule would have stopped.</p>
       </div>
     </section>
 
     <section class="workspace" aria-label="Stopping rule comparison">
+      <aside class="design-card" aria-labelledby="design-title">
+        <h2 id="design-title">Experiment design</h2>
+        <form id="design-form" novalidate>
+          <div class="design-label">
+            <label for="horizon">Horizon</label>
+            <small id="horizon-range">1 to 1,000 discordant pairs</small>
+          </div>
+          <input id="horizon" name="horizon" type="text" required inputmode="numeric" value="100" aria-describedby="horizon-range">
+          <div class="design-label">
+            <label for="stride">Look every</label>
+            <small id="stride-range">1 to 1,000 discordant pairs</small>
+          </div>
+          <input id="stride" name="stride" type="text" required inputmode="numeric" value="1" aria-describedby="stride-range">
+          <div class="design-label">
+            <label for="alpha">Target false-positive rate<span class="sr-only"> (percent)</span></label>
+            <small id="alpha-range">1 to 20%</small>
+          </div>
+          <div class="input-unit">
+            <input id="alpha" name="alpha" type="text" required inputmode="decimal" value="5" aria-describedby="alpha-range">
+            <span aria-hidden="true">%</span>
+          </div>
+          <div class="design-label">
+            <label for="alternative">Alternative A win rate<span class="sr-only"> (percent)</span></label>
+            <small id="alternative-range">0 to 100% of discordant pairs</small>
+          </div>
+          <div class="input-unit">
+            <input id="alternative" name="alternative" type="text" required inputmode="decimal" value="60" aria-describedby="alternative-range">
+            <span aria-hidden="true">%</span>
+          </div>
+          <button class="button primary" type="submit">Calculate design</button>
+          <p class="design-note">Choose these settings before viewing outcomes.</p>
+          <p id="design-progress" class="analysis-progress" role="status"></p>
+          <p id="design-error" class="error" role="alert" hidden></p>
+          <p id="design-summary" class="design-summary" aria-live="polite"></p>
+        </form>
+      </aside>
+
+      <div class="metrics-overview">
+        <h2 class="metrics-heading" id="metrics-title">False-positive risk under the null</h2>
+        <p class="metrics-scope">Under the null, A and B are equally likely to win given the prior outcomes and a discordance. The horizon counts discordant pairs. Planning for a total case limit also requires a model for concordances.</p>
+        <section class="metrics" aria-labelledby="metrics-title" id="metrics">
+          <div class="metric" data-policy="naive">
+            <span class="metric-label"></span>
+            <div class="metric-value">
+              <strong data-metric="naive">&mdash;</strong>
+              <span class="ceiling-warning" data-metric-ceiling="naive" hidden>Above target</span>
+            </div>
+            <span class="metric-note">Ordinary p-value at each look</span>
+          </div>
+          <div class="metric" data-policy="fixed">
+            <span class="metric-label"></span>
+            <div class="metric-value">
+              <strong data-metric="fixed">&mdash;</strong>
+              <span class="ceiling-warning" data-metric-ceiling="fixed" hidden>Above target</span>
+            </div>
+            <span class="metric-note">Same p-value, one test</span>
+          </div>
+          <div class="metric" data-policy="spending">
+            <span class="metric-label"></span>
+            <div class="metric-value">
+              <strong data-metric="spending">&mdash;</strong>
+              <span class="ceiling-warning" data-metric-ceiling="spending" hidden>Above target</span>
+            </div>
+            <span class="metric-note">Spreads the error budget across looks</span>
+          </div>
+          <div class="metric" data-policy="anytime">
+            <span class="metric-label"></span>
+            <div class="metric-value">
+              <strong data-metric="anytime">&mdash;</strong>
+              <span class="ceiling-warning" data-metric-ceiling="anytime" hidden>Above target</span>
+            </div>
+            <span class="metric-note">E-process at each look</span>
+          </div>
+        </section>
+      </div>
+
       <article class="chart-card">
         <div class="chart-heading">
           <div>
@@ -119,43 +158,6 @@
           <tbody id="chart-legend-rows"></tbody>
         </table>
       </article>
-
-      <aside class="design-card" aria-labelledby="design-title">
-        <h2 id="design-title">Experiment design</h2>
-        <form id="design-form" novalidate>
-          <div class="design-label">
-            <label for="horizon">Horizon</label>
-            <small id="horizon-range">1 to 1,000 discordant pairs</small>
-          </div>
-          <input id="horizon" name="horizon" type="text" required inputmode="numeric" value="100" aria-describedby="horizon-range">
-          <div class="design-label">
-            <label for="stride">Look every</label>
-            <small id="stride-range">1 to 1,000 discordant pairs</small>
-          </div>
-          <input id="stride" name="stride" type="text" required inputmode="numeric" value="1" aria-describedby="stride-range">
-          <div class="design-label">
-            <label for="alpha">Target false-positive rate<span class="sr-only"> (percent)</span></label>
-            <small id="alpha-range">1 to 20%</small>
-          </div>
-          <div class="input-unit">
-            <input id="alpha" name="alpha" type="text" required inputmode="decimal" value="5" aria-describedby="alpha-range">
-            <span aria-hidden="true">%</span>
-          </div>
-          <div class="design-label">
-            <label for="alternative">Alternative A win rate<span class="sr-only"> (percent)</span></label>
-            <small id="alternative-range">0 to 100% of discordant pairs</small>
-          </div>
-          <div class="input-unit">
-            <input id="alternative" name="alternative" type="text" required inputmode="decimal" value="60" aria-describedby="alternative-range">
-            <span aria-hidden="true">%</span>
-          </div>
-          <button class="button primary" type="submit">Calculate design</button>
-          <p class="design-note">Choose these settings before viewing outcomes.</p>
-          <p id="design-progress" class="analysis-progress" role="status"></p>
-          <p id="design-error" class="error" role="alert" hidden></p>
-          <p id="design-summary" class="design-summary" aria-live="polite"></p>
-        </form>
-      </aside>
     </section>
 
     <section class="section" id="replay" aria-labelledby="replay-title">
@@ -206,6 +208,7 @@
             <button type="submit" class="button secondary small" aria-label="Show observed look">Go</button>
             <p id="replay-jump-error" class="error" role="alert" hidden></p>
           </form>
+          <p class="table-note table-scroll-hint">Swipe or scroll sideways to see all columns.</p>
           <div class="table-wrap" tabindex="0" role="region" aria-label="Scheduled look results">
             <table>
               <caption class="sr-only">Observed scheduled looks, paired outcomes and first rejections</caption>
@@ -246,7 +249,7 @@
   </main>
 
   <footer>
-    <div class="shell footer-inner"><span>Crosslook</span><span>Paired binary sequential audits</span></div>
+    <div class="shell footer-inner"><span>crosslook</span><span>Paired binary sequential audits</span></div>
   </footer>
 </body>
 </html>

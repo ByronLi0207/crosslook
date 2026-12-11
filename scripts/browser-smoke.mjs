@@ -251,6 +251,16 @@ async function checkPrecision(page) {
 }
 
 async function checkMobileMethod(page) {
+  const design = await page.getByRole('heading', { name: 'Experiment design' }).boundingBox();
+  const metrics = await page.locator('#metrics-title').boundingBox();
+  assert.ok(design.y < metrics.y, 'The design form must come before the results on mobile.');
+
+  await page.getByText('Scheduled look details', { exact: true }).click();
+  const hint = page.getByText('Swipe or scroll sideways to see all columns.');
+  assert.ok(await hint.isVisible(), 'The scheduled looks table must explain how to see all columns.');
+  const tableRegion = page.getByRole('region', { name: 'Scheduled look results' });
+  assert.ok(await tableRegion.evaluate(region => region.scrollWidth > region.clientWidth));
+
   await checkTargetAnnotation(page);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
     'The page must fit a 360 px viewport.');
@@ -263,8 +273,10 @@ async function checkDesignInputBounds(page) {
   const applied = await page.locator('#export-design').innerText();
   const examples = [
     ['horizon', '100.000000000000000001', /horizon/i],
-    ['stride', '1.0000000000000000001', /look stride/i],
+    ['horizon', '1,00', /whole number from 1 to 1,000/i],
+    ['stride', '1.0000000000000000001', /look every/i],
     ['alpha', '0.5', /false-positive target/i],
+    ['alpha', '5%', /For 5%, enter 5/i],
     ['alternative', '100.000000000000000001', /alternative/i],
     ['alternative', '-1e-998', /alternative/i],
   ];
@@ -402,7 +414,7 @@ async function checkExactAlpha(page) {
   for (const [percent, exactAlpha, risk] of examples) {
     await page.locator('#alpha').fill(percent);
     await page.getByRole('button', { name: 'Calculate design' }).click();
-    await waitForTarget(page, percent);
+    await waitForTarget(page, '6.25');
     assert.equal(await page.locator('[data-metric="fixed"]').innerText(), risk === 0 ? '0.00%' : '6.25%');
 
     const csv = await downloadDesign(page);
@@ -423,7 +435,7 @@ async function checkExactCeiling(page) {
   for (const [target, exceeds] of [['5.4687499999999999', true], ['5.46875', false]]) {
     await page.locator('#alpha').fill(target);
     await page.getByRole('button', { name: 'Calculate design' }).click();
-    await waitForTarget(page, target);
+    await waitForTarget(page, '5.47');
     assert.equal(await page.locator('[data-metric="naive"]').innerText(), '5.47%');
     assert.equal(await page.locator('[data-metric-ceiling="naive"]').isVisible(), exceeds);
     assert.equal(await page.locator('[data-look-ceiling="naive"]').isVisible(), exceeds);
@@ -431,7 +443,8 @@ async function checkExactCeiling(page) {
 }
 
 async function waitForTarget(page, percent) {
-  await page.locator('#export-design').filter({ hasText: `${percent}% target` }).waitFor();
+  await page.locator('#design-summary').filter({ hasText: /scheduled looks? through/ }).waitFor();
+  assert.ok((await page.locator('#export-design').innerText()).includes(`${percent}% target`));
 }
 
 function downloadDesign(page) {
@@ -460,10 +473,10 @@ async function checkDecisionPrecision(page, file) {
     await page.locator('#' + id).fill(value);
   }
   await page.getByRole('button', { name: 'Calculate design' }).click();
-  await waitForTarget(page, '1.5626');
+  await waitForTarget(page, '1.56');
   await page.locator('label[for="view-alt"]').click();
-  assert.match(await page.locator('#chart-description').innerText(), /99\.999%/);
-  assert.match(await page.locator('#export-design').innerText(), /1\.5626%/);
+  assert.match(await page.locator('#chart-description').innerText(), />99\.99%/);
+  assert.match(await page.locator('#export-design').innerText(), /alternative A win rate of >99\.99%/);
 
   await file.setInputFiles({
     name: 'seven-a-wins.csv', mimeType: 'text/csv',
@@ -503,8 +516,9 @@ async function checkAlternativeRounding(page) {
   const percent = '99.9999999999999999';
   await page.locator('#alternative').fill(percent);
   await page.getByRole('button', { name: 'Calculate design' }).click();
-  await page.locator('#export-design').filter({ hasText: `${percent}% alternative A win rate` }).waitFor();
-  assert.match(await page.locator('#chart-description').innerText(), /99\.9999999999999999%/);
+  await waitForTarget(page, '6.25');
+  assert.match(await page.locator('#chart-description').innerText(), />99\.99%/);
+  assert.match(await page.locator('#export-design').innerText(), /alternative A win rate of >99\.99%/);
   assert.match(await page.locator('#alternative-weight-notice').innerText(), /A-win weight rounds to 1 in binary64/);
   const csv = await downloadDesign(page);
   const [header, fixed] = csv.toString('utf8').trimEnd().split('\n').map(row => row.split(','));
@@ -518,7 +532,10 @@ async function checkTargetAnnotation(page) {
   await canvas.evaluate(node => {
     const context = node.getContext('2d');
     const fillText = context.fillText;
+    let plotTop;
     context.fillText = function (label, x, y, ...options) {
+      // Percentage ticks are drawn from the bottom of the plot to the top.
+      if (this.textAlign === 'right' && label.endsWith('%')) plotTop = y;
       if (label === '19.99% target') {
         const glyphs = this.measureText(label);
         node.dataset.targetBounds = JSON.stringify({
@@ -526,6 +543,7 @@ async function checkTargetAnnotation(page) {
           right: x + glyphs.actualBoundingBoxRight,
           top: y - glyphs.actualBoundingBoxAscent,
           bottom: y + glyphs.actualBoundingBoxDescent,
+          plotTop,
           width: node.clientWidth,
           height: node.clientHeight,
         });
@@ -545,14 +563,15 @@ async function checkTargetAnnotation(page) {
   await page.locator('#risk-chart[data-target-bounds]').waitFor();
   const bounds = await canvas.getAttribute('data-target-bounds');
   assert.ok(bounds, 'The chart must draw the applied target annotation.');
-  const { left, right, top, bottom, width, height } = JSON.parse(bounds);
+  const { left, right, top, bottom, plotTop, width, height } = JSON.parse(bounds);
   assert.ok(left >= 0 && right <= width && top >= 0 && bottom <= height,
     `Target annotation is clipped inside the canvas: ${bounds}`);
+  assert.ok(bottom < plotTop, `Target annotation overlaps the plot: ${bounds}`);
 }
 
 async function checkReplayLimits(page) {
   const file = page.locator('#csv-input');
-  for (const [id, value] of [['horizon', '1000'], ['stride', '1'], ['alpha', '5'], ['alternative', '80']]) {
+  for (const [id, value] of [['horizon', '1,000'], ['stride', '1'], ['alpha', '5'], ['alternative', '80']]) {
     await page.locator('#' + id).fill(value);
   }
   await page.getByRole('button', { name: 'Calculate design' }).click();
