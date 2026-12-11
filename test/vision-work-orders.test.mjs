@@ -70,8 +70,10 @@ test('weekly work orders hold the release even when the aggregate line and shift
   assert.match(result.stdout, /^Hold for review: 1 work order needs review\./);
   assert.match(result.stdout, /Received 11 of 12 planned work orders\. Matched 792 of 864 planned parts\./);
   assert.match(result.stdout, /A missed 7 of 198 rejects and falsely rejected 11 of 594 passes\. B missed 22 of 198 rejects and falsely rejected 77 of 594 passes\./);
+  assert.match(result.stdout, /Planned quantity column: "Planned_Quantity"\./);
   const report = readFileSync(path, 'utf8');
   assert.match(report, /\| 12\/8\/2026 \| P22 \| Night \| SB-08-P22-N \| Missing work order \| 72 \| 0 \|/);
+  assert.ok(report.includes('| Planned quantity column | Planned\\_Quantity |'));
   assert.equal(report.match(/\| Within limits \|/g)?.length, 4);
   for (const setting of ['vision-weekly-mes.csv', 'vision-weekly-orders.csv', '80 µm', 'FW-3.9.1', 'FW-3.6.7']) {
     assert.ok(report.includes(setting), setting);
@@ -124,13 +126,13 @@ test('CSV records short, excess, missing, and unplanned receipts under their ori
   assert.deepEqual(readdirSync(dir).sort(), [...inputFiles, 'weekly.csv'].sort());
 });
 
-test('work order quantity aliases apply planned counts', t => {
+test('work order quantity aliases apply planned counts and identify the selected header', t => {
   const dir = workspace(t);
   const mes = [mesHeader,
     '2026-12-08,0001,P22,Night,0007,82,82,82',
     '2026-12-08,0002,P22,Night,0007,72,72,72',
   ].join('\n');
-  for (const header of ['Qty', 'Quantity', 'qty_ordered']) {
+  for (const header of ['Planned parts', 'Qty', 'Quantity', 'qty_ordered']) {
     const plan = `\uFEFF${orderHeader},${header}\r\n12/8/2026,P22,Night,0007,3\r\n`;
     const output = `${header}.csv`;
     const result = fixtures(dir, mes, plan)(output);
@@ -139,18 +141,61 @@ test('work order quantity aliases apply planned counts', t => {
     const decision = result.stdout.split(/\r?\n/)[0];
     assert.match(decision, /^Hold for review: 1 work order needs review\./, `${header}: ${decision}`);
     assert.match(decision, /Matched 2 of 3 planned parts\./);
-    assert.ok(readReportCsv(path).includes('12/8/2026,P22,Night,0007,Short receipt,3,2'));
+    assert.ok(decision.endsWith(`Planned quantity column: "${header}".`), decision);
+    const rows = readReportCsv(path);
+    assert.ok(rows.includes(`Planned quantity column,${header}`));
+    assert.ok(rows.includes('12/8/2026,P22,Night,0007,Short receipt,3,2'));
   }
 });
 
-test('work order quantity aliases reject duplicate quantity columns', t => {
+test('Planned_Quantity takes precedence over work order quantity aliases', t => {
   const dir = workspace(t);
-  const plan = `${orderHeader},Planned_Quantity,Qty\n12/8/2026,P22,Night,0007,1,2\n`;
+  const mes = [mesHeader,
+    '2026-12-08,0001,P22,Night,0007,82,82,82',
+    '2026-12-08,0002,P22,Night,0008,72,72,72',
+    '2026-12-08,0003,P22,Night,0009,72,72,72',
+  ].join('\n');
+  const plan = [
+    `\uFEFF${orderHeader},Quantity,planned_quantity,Qty`,
+    '12/8/2026,P22,Night,0007,12.5,2,14',
+    '12/8/2026,P22,Night,0008,7,1,14',
+    '12/8/2026,P22,Night,0009,7,,14',
+  ].join('\r\n');
+  const path = join(dir, 'weekly.csv');
+  const result = fixtures(dir, mes, plan)('weekly.csv');
+  assertDestination(result, path);
+  assert.match(result.stdout, /^Hold for review: 1 work order needs review\./);
+  assert.match(result.stdout, /Matched 2 of 3 planned parts across 2 of 3 work orders with quantities\./);
+  assert.match(result.stdout, /Planned quantity column: "planned_quantity"\./);
+  assert.ok(readReportCsv(path).includes('12/8/2026,P22,Night,0007,Short receipt,2,1'));
+});
+
+test('ambiguous work order quantity headers name both columns', t => {
+  const dir = workspace(t);
   const mes = `${mesHeader}\n2026-12-08,0001,P22,Night,0007,82,82,82\n`;
+  for (const [headings, correction] of [
+    ['Qty,Quantity', /column 6 \("Quantity"\): .*column 5 \("Qty"\).*Rename the planned count column to Planned_Quantity/],
+    ['Planned_Quantity,planned_quantity', /column 6 \("planned_quantity"\): .*column 5 \("Planned_Quantity"\).*Keep one "Planned_Quantity" column/],
+  ]) {
+    const plan = `${orderHeader},${headings}\n12/8/2026,P22,Night,0007,1,2\n`;
+    const result = fixtures(dir, mes, plan)('weekly.csv');
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /orders\.csv": Line 1/);
+    assert.match(result.stderr, correction);
+    assert.deepEqual(readdirSync(dir).sort(), inputFiles);
+  }
+});
+
+test('invalid quantity in an alias explains how to keep an unrelated column', t => {
+  const dir = workspace(t);
+  const mes = `${mesHeader}\n2026-12-08,0001,P22,Night,0007,82,82,82\n`;
+  const plan = `${orderHeader},Quantity\n12/8/2026,P22,Night,0007,12.5\n`;
   const result = fixtures(dir, mes, plan)('weekly.csv');
   assert.equal(result.status, 1);
   assert.equal(result.stdout, '');
-  assert.match(result.stderr, /orders\.csv": Line 1, column 6 \(qty\): duplicate header\. Keep one planned parts column\./);
+  assert.match(result.stderr, /orders\.csv": Line 2, column 5.*positive whole number/);
+  assert.match(result.stderr, /If "Quantity" is unrelated to the plan, rename that header or add a Planned_Quantity column\./);
   assert.deepEqual(readdirSync(dir).sort(), inputFiles);
 });
 
@@ -171,6 +216,7 @@ test('an order with no planned quantity is matched by presence, and missing orde
   assert.ok(rows.includes('12/9/2026,P22,Night,0007,Missing work order,0'));
   assert.ok(!rows.includes(`${reportHeader},Planned parts,Received parts`));
   assert.doesNotMatch(missing.stdout, /of \d+ planned parts/);
+  assert.doesNotMatch(missing.stdout, /Planned quantity column/);
 
   const matched = fixtures(dir, mes, plan);
   const clear = matched('clear.md');

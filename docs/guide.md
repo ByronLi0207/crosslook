@@ -294,7 +294,7 @@ node scripts/vision-pairs.mjs examples/vision-weekly-mes.csv \
 ```
 
 ```text
-Hold for review: 1 work order needs review. All 4 line and shift groups meet A's limits and sample minimum. Received 11 of 12 planned work orders. Matched 792 of 864 planned parts. Full file: A missed 7 of 198 rejects and falsely rejected 11 of 594 passes. B missed 22 of 198 rejects and falsely rejected 77 of 594 passes.
+Hold for review: 1 work order needs review. All 4 line and shift groups meet A's limits and sample minimum. Received 11 of 12 planned work orders. Matched 792 of 864 planned parts. Full file: A missed 7 of 198 rejects and falsely rejected 11 of 594 passes. B missed 22 of 198 rejects and falsely rejected 77 of 594 passes. Planned quantity column: "Planned_Quantity".
 Wrote weekly.md
 ```
 
@@ -302,7 +302,7 @@ Wrote weekly.md
 | --- | --- | --- | --- | --- | --- | --- |
 | 12/8/2026 | P22 | Night | SB-08-P22-N | Missing work order | 72 | 0 |
 
-Use these columns in your work order CSV. Choose one header per field.
+Use these columns in your work order CSV. Choose one header per required field.
 
 | Field | Accepted headers |
 | --- | --- |
@@ -311,6 +311,8 @@ Use these columns in your work order CSV. Choose one header per field.
 | Shift | `Production_Shift` or `Shift` |
 | Work order | `Work_Order_Lot`, `Work order`, or `Lot` |
 | Planned parts (optional) | `Planned_Quantity`, `Planned parts`, `Qty`, `Quantity`, or `qty_ordered` |
+
+`Planned_Quantity` takes precedence when other quantity columns are present. If it is absent, use at most one of the other listed headers for planned counts and give unrelated columns different names, such as `Completed_Quantity`. The command and the saved report show which header supplied the planned counts.
 
 Use one plan row per production date, line, shift, and work order, and one MES row per inspected part. Map `production_date` and `lot` to the MES production day and work order headers. The production day is the day assigned to the shift. For an overnight shift, use the assigned production day even if inspection finishes the next morning. The `time` mapping is optional for the reconciliation and required for a replay.
 

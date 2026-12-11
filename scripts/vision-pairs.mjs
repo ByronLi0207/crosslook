@@ -15,10 +15,11 @@ const DEFAULT_COLUMNS = {
   line: 'line', shift: 'shift', item: 'sku',
 };
 const ORDER_KEYS = ['production_date', 'line', 'shift', 'lot'];
+const PLANNED_QUANTITY_HEADER = 'Planned_Quantity';
 const ORDER_HEADERS = {
   production_date: ['production_date'], line: ['line', 'press_id'], shift: ['shift', 'production_shift'],
   lot: ['work_order', 'work_order_lot', 'lot'],
-  quantity: ['planned_parts', 'planned_quantity', 'qty', 'quantity', 'qty_ordered'],
+  quantity: ['planned_parts', 'qty', 'quantity', 'qty_ordered'],
 };
 const NUMBER = /^\+?(?:(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d*)?|\.\d+)$/;
 const HELP = `Usage: node scripts/vision-pairs.mjs <inspection.csv> --threshold-um <value> --output <file> [--mapping <columns.json>]
@@ -130,18 +131,31 @@ function readWorkOrders(csv) {
   const headerIndex = lines.findIndex(line => line.trim());
   if (headerIndex === -1) throw new Error('Line 1, column 1: add the work order header and at least one planned work order.');
   const headerLocation = column => `Line ${headerIndex + 1}, column ${column + 1}`;
-  const headers = readFields(lines[headerIndex], headerLocation).map(headerKey);
+  const headerFields = readFields(lines[headerIndex], headerLocation).map(name => name.trim());
+  const headers = headerFields.map(headerKey);
+  const preferredQuantity = headerKey(PLANNED_QUANTITY_HEADER);
+  const hasPreferredQuantity = headers.includes(preferredQuantity);
   const columns = Object.fromEntries(Object.entries(ORDER_HEADERS).map(([key, aliases]) => {
-    const column = headers.findIndex(name => aliases.includes(name));
+    const accepted = key === 'quantity' && hasPreferredQuantity ? [preferredQuantity] : aliases;
+    const column = headers.findIndex(name => accepted.includes(name));
     if (column === -1 && key !== 'quantity') {
       throw new Error(`${headerLocation(headers.length)}: missing required header. Add the ${aliases[0].replace('_', ' ')} column.`);
     }
-    const duplicate = headers.findIndex((name, index) => index > column && aliases.includes(name));
+    const duplicate = headers.findIndex((name, index) => index > column && accepted.includes(name));
     if (duplicate !== -1) {
+      if (key === 'quantity') {
+        const first = JSON.stringify(headerFields[column]);
+        const second = JSON.stringify(headerFields[duplicate]);
+        const fix = headers[duplicate] === headers[column]
+          ? `Keep one ${first} column.`
+          : `Rename the planned count column to ${PLANNED_QUANTITY_HEADER} or keep one planned quantity column.`;
+        throw new Error(`${headerLocation(duplicate)} (${second}): conflicts with column ${column + 1} (${first}). ${fix}`);
+      }
       throw new Error(`${headerLocation(duplicate)} (${headers[duplicate]}): duplicate header. Keep one ${aliases[0].replace('_', ' ')} column.`);
     }
     return [key, column];
   }));
+  const quantityHeader = headerFields[columns.quantity];
   const orders = new Map();
   for (let index = headerIndex + 1; index < lines.length; index++) {
     if (!lines[index].trim()) continue;
@@ -160,12 +174,14 @@ function readWorkOrders(csv) {
     const quantity = fields[columns.quantity]?.trim();
     const planned = quantity ? Number(quantity.replaceAll(',', '')) : undefined;
     if (quantity && (!/^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(quantity) || !Number.isSafeInteger(planned) || planned < 1)) {
-      throw new Error(`${location(columns.quantity)}: enter a positive whole number of parts or leave the quantity blank. Quote numbers with thousands separators.`);
+      const fix = hasPreferredQuantity ? ''
+        : ` If ${JSON.stringify(quantityHeader)} is unrelated to the plan, rename that header or add a ${PLANNED_QUANTITY_HEADER} column.`;
+      throw new Error(`${location(columns.quantity)}: enter a positive whole number of parts or leave the quantity blank. Quote numbers with thousands separators.` + fix);
     }
     orders.set(key, { ...keys, planned, sourceLine: index + 1 });
   }
   if (!orders.size) throw new Error(`Line ${headerIndex + 2}, column 1: add at least one planned work order.`);
-  return orders;
+  return { orders, quantityHeader };
 }
 
 function readScheduledShifts(csv) {
@@ -526,7 +542,8 @@ async function groupedFile({ parts, threshold, input, mapping, values, design, m
   const counts = `Full file: A missed ${full.aMissed} of ${full.rejects} rejects and falsely rejected ${full.aFalse} of ${full.passes} passes. `
     + `B missed ${full.bMissed} of ${full.rejects} rejects and falsely rejected ${full.bFalse} of ${full.passes} passes.`;
   const limits = handoff?.limits;
-  const orderCheck = workOrders && reconcileWorkOrders(workOrders.data, parts);
+  const orderCheck = workOrders && reconcileWorkOrders(workOrders.data.orders, parts);
+  const quantityHeader = workOrders?.data.quantityHeader;
   let groupRows = [...groups.values()];
   let decision;
   const coverageSettings = [];
@@ -585,9 +602,11 @@ async function groupedFile({ parts, threshold, input, mapping, values, design, m
     if (orderCheck) {
       decision += ` ${orderCheck.coverage}`;
       coverageSettings.push(['Work orders file', basename(workOrders.path)], ['Work orders SHA-256', workOrders.sha256]);
+      if (quantityHeader) coverageSettings.push(['Planned quantity column', quantityHeader]);
     }
   }
-  const conclusion = [decision, design && `${POLICY_LABELS[rule]}: ${status}`, counts].filter(Boolean).join(' ');
+  const conclusion = [decision, design && `${POLICY_LABELS[rule]}: ${status}`, counts,
+    quantityHeader && `Planned quantity column: ${JSON.stringify(quantityHeader)}.`].filter(Boolean).join(' ');
 
   const line = ['Line', 'line'];
   const shift = ['Shift', 'shift'];
