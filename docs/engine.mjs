@@ -398,6 +398,17 @@ function readPairFields(line, lineNumber, columns) {
   return fields;
 }
 
+export function readCsvFields(line, malformedField) {
+  const pattern = /(?:[ \t]*"((?:[^"]|"")*)"[ \t]*|([^",]*))(,|$)/y;
+  const fields = [];
+  while (true) {
+    const match = pattern.exec(line);
+    if (!match) throw malformedField(fields.length);
+    fields.push(match[1]?.replaceAll('""', '"') ?? match[2]);
+    if (!match[3]) return fields;
+  }
+}
+
 export function decodeCsvBytes(bytes, { ignoreBOM = false } = {}) {
   try {
     return new TextDecoder('utf-8', { fatal: true, ignoreBOM }).decode(bytes);
@@ -574,6 +585,15 @@ function csvSettings({ horizon, stride, alpha, alternative }) {
   return [horizon, stride, scaleDecimal(alpha), scaleDecimal(alternative)];
 }
 
+function csvField(value) {
+  const text = String(value ?? '');
+  return /[",\r\n]|^\s|\s$/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+}
+
+export function spreadsheetCsv(rows) {
+  return '\uFEFF' + rows.map(row => row.map(csvField).join(',')).join('\r\n') + '\r\n';
+}
+
 export function auditCsv({ config, policies }) {
   const header = [
     'horizon,stride,alpha,alternative,policy,discordances,lower_a_wins,upper_a_wins',
@@ -612,10 +632,7 @@ export function replayCsv({ config, policies }, observed) {
         look?.eValue,
         boundary.lower, boundary.upper, look ? first?.n === boundary.n : null,
       ];
-      if (observed.hasCaseIds) {
-        const caseId = look?.caseId ?? '';
-        fields.push(/[",\r\n]|^\s|\s$/.test(caseId) ? `"${caseId.replaceAll('"', '""')}"` : caseId);
-      }
+      if (observed.hasCaseIds) fields.push(csvField(look?.caseId));
       lines.push(fields.join(','));
     }
   }

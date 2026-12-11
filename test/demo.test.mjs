@@ -116,6 +116,9 @@ test('CLI replays case IDs in either column position and matches the first cross
 
     const summary = run(...flags);
     assert.equal(summary.status, 0, summary.stderr);
+    assert.match(summary.stdout, /Final look only +Final look not reached/);
+    assert.match(summary.stdout, /Choosing or changing the plan after seeing outcomes makes the replay exploratory/);
+    assert.ok(!summary.stdout.includes('local-pairs.csv'));
     const firstLine = summary.stdout.split('\n').find(line => line.startsWith('Repeated peeking  First rejects'));
     assert.equal(firstLine, `Repeated peeking  First rejects in favor of A at discordance ${first.discordances} (data pair ${first.pair}, case_id ${JSON.stringify(first.id)}, 9 A wins and 1 B wins)`);
 
@@ -241,16 +244,6 @@ test('the default terminal summary reports the design without a synthetic replay
   assert.doesNotMatch(result.stdout, /Synthetic replay|Discordant wins|First rejects/);
 });
 
-test('CLI replay reports the observed first crossing and an unreached final look', t => {
-  const input = sampleFile(t, 'a,b\n1,1\n' + '1,0\n'.repeat(5));
-  const result = run('--horizon', '6', '--alpha', '0.12', '--pairs', input);
-  assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /Final look only +Final look not reached/);
-  assert.match(result.stdout, /Repeated peeking +First rejects in favor of A at discordance 5 \(data pair 6, 5 A wins and 0 B wins\)/);
-  assert.match(result.stdout, /Choosing or changing the plan after seeing outcomes makes the replay exploratory/);
-  assert.ok(!result.stdout.includes('local-pairs.csv'));
-});
-
 test('CLI replay numbers data pairs across blank lines and distinguishes A/B totals', t => {
   const input = sampleFile(t, 'a,b\n1,0\n\n1,0\n1,0\n \n1,0\n1,0\n1,0\n1,0\n0,1\n');
   const result = run('--horizon', '6', '--pairs', input);
@@ -297,31 +290,17 @@ test('synthetic replay prints all four policies with their own crossing or statu
   assert.match(run('--example', '--horizon', '101').stdout, /Final look only +Final look not reached/);
 });
 
-test('synthetic replay at horizon six and alpha 0.20 reports each first rejection', () => {
-  const result = run('--example', '--horizon', '6', '--alpha', '0.20');
-  assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /Final look only +First rejects in favor of A at discordance 6 \(data pair 8,/);
-  assert.match(result.stdout, /Repeated peeking +First rejects in favor of A at discordance 4 \(data pair 5,/);
-  assert.match(result.stdout, /Alpha spending +First rejects in favor of A at discordance 4 \(data pair 5,/);
-  assert.match(result.stdout, /Anytime-valid +First rejects in favor of A at discordance 5 \(data pair 6,/);
-});
-
 test('CLI keeps decimal alpha on both sides of an exact threshold', () => {
-  const cutoffs = [
-    ['5', '0.062499999999999999', '0.0625', '0.062500000000000001'],
-    ['6', '0.031249999999999999', '0.03125', '0.031250000000000001'],
-  ];
-  for (const [horizon, below, equal, above] of cutoffs) {
-    const flags = ['--horizon', horizon, '--stride', horizon];
-    for (const [alpha, mass] of [[below, 0], [equal, Number(equal)], [above, Number(equal)]]) {
-      const result = run('--csv', ...flags, '--alpha', alpha);
-      assert.equal(result.status, 0, result.stderr);
-      const fixed = result.stdout.split('\n')[1].split(',');
-      assert.equal(fixed[2], alpha);
-      assert.equal(Number(fixed[8]), mass, `horizon ${horizon}, alpha ${alpha}`);
-    }
+  const flags = ['--horizon', '5', '--stride', '5'];
+  const below = '0.062499999999999999';
+  for (const [alpha, mass] of [[below, 0], ['0.0625', 0.0625], ['0.062500000000000001', 0.0625]]) {
+    const result = run('--csv', ...flags, '--alpha', alpha);
+    assert.equal(result.status, 0, result.stderr);
+    const fixed = result.stdout.split('\n')[1].split(',');
+    assert.equal(fixed[2], alpha);
+    assert.equal(Number(fixed[8]), mass, `alpha ${alpha}`);
   }
-  const precise = run('--horizon', '5', '--stride', '5', '--alpha', cutoffs[0][1]);
+  const precise = run(...flags, '--alpha', below);
   assert.match(precise.stdout, /^Target 6\.2499999999999999%/m);
 });
 

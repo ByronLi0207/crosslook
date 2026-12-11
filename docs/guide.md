@@ -247,14 +247,7 @@ To run the default numerical example from the repository root:
 npm run demo
 ```
 
-Compare the false-positive rates with the 5% target. Repeated peeking applies the ordinary cutoff at every look and raises the risk to 22.73%. The power column shows the chance of rejection when A wins 60% of the disagreements.
-
-| Policy | False-positive probability | Power at a 60% A-win rate |
-|---|---:|---:|
-| Final look only | 3.52% | 46.21% |
-| Repeated peeking | 22.73% | 66.96% |
-| Linear alpha spending | 4.92% | 42.88% |
-| Anytime-valid e-process | 2.76% | 23.57% |
+In the [default output](../README.md#run-the-comparison), compare each false-positive rate with the 5% target. Repeated peeking applies the ordinary cutoff at every look and raises the risk to 22.73%. The power column shows the chance of rejection when A wins 60% of the disagreements.
 
 Run `npm run demo -- --example` to replay the built-in sequence. Repeated peeking first rejects on discordance 6, corresponding to pair 8. The other rules never reject on this replay.
 

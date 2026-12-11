@@ -3,7 +3,8 @@ import { link, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
-  audit, decodeCsvBytes, DEFAULT_CONFIG, MAX_PAIRS, noCrossingStatus, parseWholeNumber, POLICY_LABELS, replay, scaleDecimal,
+  audit, decodeCsvBytes, DEFAULT_CONFIG, MAX_PAIRS, noCrossingStatus, parseWholeNumber, POLICY_LABELS,
+  readCsvFields, replay, scaleDecimal, spreadsheetCsv,
 } from '../docs/engine.mjs';
 
 const MAX_BYTES = 4 * 1024 * 1024;
@@ -58,16 +59,9 @@ async function readMapping(path, required) {
 }
 
 function readFields(line, location) {
-  const fields = [];
-  const pattern = /(?:[ \t]*"((?:[^"]|"")*)"[ \t]*|([^",]*))(,|$)/y;
-  while (true) {
-    const match = pattern.exec(line);
-    if (!match) {
-      throw new Error(`${location(fields.length)}: malformed CSV field. Keep fields on one line and double quotes inside quoted fields.`);
-    }
-    fields.push(match[1]?.replaceAll('""', '"') ?? match[2]);
-    if (!match[3]) return fields;
-  }
+  return readCsvFields(line, column => new Error(
+    `${location(column)}: malformed CSV field. Keep fields on one line and double quotes inside quoted fields.`
+  ));
 }
 
 function micrometers(field, location) {
@@ -171,15 +165,6 @@ function readInspections(csv, threshold, { names, required, mapped, grouped }) {
   return parts.sort((a, b) => a.epochMs - b.epochMs || a.nanoseconds - b.nanoseconds);
 }
 
-function csvField(value) {
-  const text = String(value ?? '');
-  return /[",\r\n]|^\s|\s$/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
-}
-
-function csvFile(rows) {
-  return '\uFEFF' + rows.map(row => row.map(csvField).join(',')).join('\r\n') + '\r\n';
-}
-
 function markdownTable(header, rows) {
   const row = cells => `| ${cells.map(value => String(value ?? '')
     .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('|', '&#124;')
@@ -218,7 +203,7 @@ function qualityFile(parts, threshold, markdown) {
   const header = ['Row type', ...summaryHeader, 'Reject threshold (µm)', ...partHeader];
   const summaryRows = summary.map(row => ['Summary', ...row, threshold, ...partHeader.map(() => '')]);
   const partRows = detail.map(([version, error, ...part]) => ['Part', version, error, '', '', threshold, ...part]);
-  return { content: csvFile([header, ...summaryRows, ...partRows]), conclusion };
+  return { content: spreadsheetCsv([header, ...summaryRows, ...partRows]), conclusion };
 }
 
 const PLAN_OPTIONS = ['rule', 'horizon', 'stride', 'alpha', 'a-name', 'b-name'];
@@ -295,7 +280,7 @@ async function signoffFile({ parts, pairs, threshold, input, mapping, values, de
   const traceFields = rows => keys.filter(([, key]) => rows.some(row => row[key]));
   const detailFields = [...traceFields(errors), ...errorFields];
   if (!markdown) {
-    const csvTable = (headings, rows) => csvFile([headings, ...rows]);
+    const csvTable = (headings, rows) => spreadsheetCsv([headings, ...rows]);
     const summaryFields = [line, shift,
       ['Reference rejects', 'rejects'], ['A missed rejects', 'aMissed'], ['B missed rejects', 'bMissed'],
       ['Reference passes', 'passes'], ['A false rejects', 'aFalse'], ['B false rejects', 'bFalse']];
@@ -403,7 +388,7 @@ async function main() {
     report = qualityFile(parts, threshold, markdown);
   } else {
     report = {
-      content: csvFile([['case_id', 'a', 'b'], ...parts.map(part => [part.partId, Number(part.aCorrect), Number(part.bCorrect)])]),
+      content: spreadsheetCsv([['case_id', 'a', 'b'], ...parts.map(part => [part.partId, Number(part.aCorrect), Number(part.bCorrect)])]),
       conclusion: `Scored ${parts.length} parts at a reject threshold of ${threshold} µm.`,
     };
   }

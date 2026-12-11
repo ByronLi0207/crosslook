@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   alternativeWeightNotice, audit, auditCsv, DEFAULT_CONFIG, demoPairs, exactPValue, formatProbability, logEValue,
@@ -302,17 +303,13 @@ test('alternative entries preserve exact decimal text through percentage convers
 });
 
 test('bounded CSV parser preserves order and explains malformed input', () => {
-  assert.deepEqual(parsePairsCsv('\uFEFF"a", "b"\r\n1,0\r\n\r\n"0","1"\r\n1,1\r\n'), [
+  assert.deepEqual(parsePairsCsv('\uFEFF\r\n A , " B " \r\n1,0\r\n\r\n"0","1"\r\n1,1\r\n'), [
     [1, 0], [0, 1], [1, 1],
   ]);
   assert.throws(() => parsePairsCsv('a,b\n'), /at least one/i);
   assert.throws(() => parsePairsCsv('b,a\n1,0'), /header/i);
   assert.throws(() => parsePairsCsv('a,b\n1,0\n1,yes'), /line 3/i);
   assert.throws(() => parsePairsCsv('a,b\n' + '1,0\n'.repeat(MAX_PAIRS + 1)), /100000|100,000/);
-});
-
-test('paired CSV accepts spreadsheet header case and padding across blank lines', () => {
-  assert.deepEqual(parsePairsCsv('\uFEFF\r\n A , " B " \r\n"1",0\r\n\r\n0,1\r\n'), [[1, 0], [0, 1]]);
 });
 
 test('paired CSV points to unexpected headers and unrelated columns', () => {
@@ -359,6 +356,24 @@ test('constructed demo exposes transient repeated significance only', () => {
   assert.equal(observed.firstCrossings.fixed, null);
   assert.equal(observed.firstCrossings.spending, null);
   assert.equal(observed.firstCrossings.anytime, null);
+});
+
+test('the crossing example preserves original rows and separates observed from monitored pairs', () => {
+  const text = readFileSync(new URL('../docs/replay-pairs.csv', import.meta.url), 'utf8');
+  const observed = replay(parsePairsCsv(text), audit({ horizon: 10, stride: 2 }));
+  assert.equal(observed.pairCount, 14);
+  assert.equal(observed.concordant, 2);
+  assert.equal(observed.discordant, 12);
+  assert.equal(observed.monitored, 10);
+  assert.deepEqual([observed.aWins, observed.bWins], [8, 4]);
+  assert.deepEqual([observed.monitoredAWins, observed.monitoredBWins], [6, 4]);
+  assert.deepEqual(observed.rows.map(row => row.n), [2, 4, 6, 8, 10]);
+  assert.deepEqual(observed.firstCrossings, {
+    fixed: null,
+    naive: { n: 6, pairIndex: 7, aWins: 6 },
+    spending: null,
+    anytime: null,
+  });
 });
 
 test('audit export appends directional probabilities and cumulative endpoint flags', () => {

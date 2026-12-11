@@ -54,10 +54,6 @@ See [input formats](docs/guide.md#work-with-your-own-pairs) and [limits](docs/gu
 Run `npm test` to check the engine against a base R fixture and exhaustive short paths.
 See [Validation](docs/guide.md#validation) for the optional browser test.
 
-The guide uses the bundled [crossing example](docs/replay-pairs.csv),
-[synthetic inspection cases](examples/inspection-cases.csv), and
-[checkout traffic example](examples/checkout-traffic.csv).
-
-See the [guide](docs/guide.md) for walkthroughs and limits. [MIT license](LICENSE).
+[MIT license](LICENSE).
 
 Developed with AI coding assistants under the author's direction.

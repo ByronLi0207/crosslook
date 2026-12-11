@@ -1,20 +1,12 @@
+import { readCsvFields } from '../docs/engine.mjs';
+
 const MAX_TOTAL = 1_000_000;
 const MAX_LOOKS = 100;
 
 function readRow(line, lineNumber) {
-  // Each match consumes one field and its delimiter. Newlines in quotes are unsupported.
-  const fieldPattern = /(?:[ \t]*"((?:[^"]|"")*)"[ \t]*|([^",]*))(,|$)/y;
-  const fields = [];
-  while (true) {
-    const match = fieldPattern.exec(line);
-    if (!match) {
-      throw new SyntaxError(
-        `Line ${lineNumber}, column ${fields.length + 1}: malformed quoted field. Fields must stay on one line.`
-      );
-    }
-    fields.push((match[1]?.replaceAll('""', '"') ?? match[2]).trim());
-    if (!match[3]) return fields;
-  }
+  return readCsvFields(line, column => new SyntaxError(
+    `Line ${lineNumber}, column ${column + 1}: malformed quoted field. Fields must stay on one line.`
+  )).map(field => field.trim());
 }
 
 function requiredColumn(headers, name, lineNumber) {

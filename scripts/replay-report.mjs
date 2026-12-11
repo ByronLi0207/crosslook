@@ -1,6 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { basename, extname } from 'node:path';
-import { noCrossingStatus, POLICY_LABELS, scaleDecimal } from '../docs/engine.mjs';
+import { noCrossingStatus, POLICY_LABELS, scaleDecimal, spreadsheetCsv } from '../docs/engine.mjs';
 
 export function reportOptions(values) {
   const { report: output, rule, pairs, 'a-name': aName, 'b-name': bName,
@@ -39,9 +39,8 @@ function csvSnapshot({ label, count, caseId, disagreements, a, aRate, b, bRate, 
 }
 
 function formatCsv(columns, rows) {
-  const field = value => /[",\r\n]|^\s|\s$/.test(value) ? `"${String(value).replaceAll('"', '""')}"` : value;
   const populated = columns.map((_, i) => rows.some(row => row[i] !== ''));
-  return '\uFEFF' + [columns, ...rows].map(row => row.filter((_, i) => populated[i]).map(field).join(',')).join('\r\n') + '\r\n';
+  return spreadsheetCsv([columns, ...rows].map(row => row.filter((_, i) => populated[i])));
 }
 
 function markdownTable(columns, rows) {
