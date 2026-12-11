@@ -364,13 +364,37 @@ const PAIR_OUTCOMES = new Map([
   ['0', 0], ['false', 0], ['no', 0], ['fail', 0], ['failed', 0],
   ['1', 1], ['true', 1], ['yes', 1], ['pass', 1], ['passed', 1],
 ]);
+const PAIR_DELIMITERS = new Map([['comma', ','], ['semicolon', ';'], ['tab', '\t']]);
+
+function outcomeKey(label) {
+  return label.trim().normalize('NFC').toLowerCase();
+}
+
+function pairOutcomeEncoding({ success, failure } = {}) {
+  if (success === undefined && failure === undefined) {
+    return { scores: PAIR_OUTCOMES, expected: '0 or 1, true/false, yes/no, pass/fail, or passed/failed' };
+  }
+  const successKey = outcomeKey(success ?? '');
+  const failureKey = outcomeKey(failure ?? '');
+  if (!successKey || !failureKey) {
+    throw new SyntaxError('Provide both --success-value and --failure-value with nonblank labels.');
+  }
+  if (successKey === failureKey) {
+    throw new SyntaxError('--success-value and --failure-value must be different after trimming, Unicode normalization, and case conversion.');
+  }
+  return {
+    scores: new Map([[successKey, 1], [failureKey, 0]]),
+    expected: `${JSON.stringify(success.trim())} for success or ${JSON.stringify(failure.trim())} for failure`,
+  };
+}
 
 function pairFieldLocation(lineNumber, column, name) {
   return `Line ${lineNumber}, column ${column + 1}${name ? ` (${name})` : ''}`;
 }
 
 function csvRecordPattern(separator) {
-  return new RegExp(String.raw`(?:[^\S\r\n]*"((?:[^"]|"")*)"[^\S\r\n]*|([^"${separator}\r\n]*))(${separator}|\r\n|\r|\n|$)`, 'y');
+  const padding = String.raw`[^\S\r\n${separator}]*`;
+  return new RegExp(String.raw`(?:${padding}"((?:[^"]|"")*)"${padding}|([^"${separator}\r\n]*))(${separator}|\r\n|\r|\n|$)`, 'y');
 }
 
 function readCsvRecord(text, offset, line, malformedField, pattern, separator) {
@@ -428,7 +452,7 @@ function* readPairRecords(text, malformedField, separator) {
   let line = 1;
   while (offset < text.length) {
     const record = readCsvRecord(text, offset, line, malformedField, pattern, separator);
-    if (text.slice(offset, record.nextOffset).trim()) yield record;
+    if (record.fields.length > 1 || text.slice(offset, record.nextOffset).trim()) yield record;
     offset = record.nextOffset;
     line = record.lastLine + 1;
   }
@@ -476,12 +500,30 @@ export function formatPairColumns({ a, b, case_id: caseId }) {
   return caseId === undefined ? outcomes : `${outcomes}, case ID = ${JSON.stringify(caseId)}`;
 }
 
-export function readPairsCsv(text, { allowDuplicateCaseIds = false, columns = {}, groupBy, delimiter = 'comma' } = {}) {
-  if (typeof text !== 'string') throw new TypeError('CSV content must be text.');
-  if (delimiter !== 'comma' && delimiter !== 'semicolon') {
-    throw new RangeError('Use --delimiter comma or --delimiter semicolon for paired CSV input.');
+function findExactPairHeader(name, flag, { fields, fieldLines }) {
+  if (name === undefined) return -1;
+  const location = pairFieldLocation(fieldLines[0], 0);
+  if (!name.trim()) throw new SyntaxError(`${location}: ${flag} requires a nonblank header name.`);
+  const index = fields.indexOf(name);
+  if (index === -1) {
+    throw new SyntaxError(`${location}: cannot find exact ${flag} header ${JSON.stringify(name)}.`);
   }
-  const separator = delimiter === 'semicolon' ? ';' : ',';
+  const duplicate = fields.indexOf(name, index + 1);
+  if (duplicate !== -1) {
+    throw new SyntaxError(`${pairFieldLocation(fieldLines[duplicate], duplicate)}: duplicate ${flag} header ${JSON.stringify(name)}.`);
+  }
+  return index;
+}
+
+export function readPairsCsv(text, {
+  allowDuplicateCaseIds = false, columns = {}, groupBy, contextColumn, delimiter = 'comma', outcomeValues,
+} = {}) {
+  if (typeof text !== 'string') throw new TypeError('CSV content must be text.');
+  const separator = PAIR_DELIMITERS.get(delimiter);
+  if (separator === undefined) {
+    throw new RangeError('Use --delimiter comma, --delimiter semicolon, or --delimiter tab for paired CSV input.');
+  }
+  const { scores, expected } = pairOutcomeEncoding(outcomeValues);
   let trimmed;
   const records = readPairRecords(text.replace(/^\uFEFF/, ''), (column, line) => new SyntaxError(
     `${pairFieldLocation(line, column, trimmed?.[column])}: malformed quoted field. Separate fields with ${delimiter}s, enclose fields containing ${delimiter}s or line breaks in double quotes, and double any quotes inside them.`
@@ -510,20 +552,10 @@ export function readPairsCsv(text, { allowDuplicateCaseIds = false, columns = {}
     }
   }
 
-  let groupColumn = -1;
-  if (groupBy !== undefined) {
-    const location = pairFieldLocation(headerLines[0], 0);
-    if (!groupBy.trim()) throw new SyntaxError(`${location}: --group-csv requires a nonblank header name.`);
-    groupColumn = headers.indexOf(groupBy);
-    if (groupColumn === -1) {
-      throw new SyntaxError(`${location}: cannot find exact --group-csv header ${JSON.stringify(groupBy)}.`);
-    }
-    const duplicate = headers.indexOf(groupBy, groupColumn + 1);
-    if (duplicate !== -1) {
-      throw new SyntaxError(`${pairFieldLocation(headerLines[duplicate], duplicate)}: duplicate --group-csv header ${JSON.stringify(groupBy)}.`);
-    }
-  }
+  const groupColumn = findExactPairHeader(groupBy, '--group-csv', header);
+  const contextIndex = findExactPairHeader(contextColumn, '--context-column', header);
   const groups = groupColumn === -1 ? undefined : [];
+  const context = contextIndex === -1 ? undefined : [];
   const pairs = [];
   const [aColumn, bColumn, idColumn] = positions.map(({ index }) => index);
   const outcomeColumns = [aColumn, bColumn];
@@ -541,9 +573,9 @@ export function readPairsCsv(text, { allowDuplicateCaseIds = false, columns = {}
       throw new SyntaxError(`${location}: extra field. Match the number of fields in the header. Quote values containing ${delimiter}s or remove surplus fields.`);
     }
     const pair = outcomeColumns.map(column => {
-      const value = PAIR_OUTCOMES.get(values[column].trim().toLowerCase());
+      const value = scores.get(outcomeKey(values[column]));
       if (value === undefined) {
-        throw new SyntaxError(`${pairFieldLocation(fieldLines[column], column, trimmed[column])}: expected 0 or 1, true/false, yes/no, pass/fail, or passed/failed. Check the original outcome.`);
+        throw new SyntaxError(`${pairFieldLocation(fieldLines[column], column, trimmed[column])}: expected ${expected}. Check the original outcome.`);
       }
       return value;
     });
@@ -568,6 +600,7 @@ export function readPairsCsv(text, { allowDuplicateCaseIds = false, columns = {}
       }
       groups.push(group);
     }
+    if (context) context.push(values[contextIndex]);
     pairs.push(pair);
   }
   if (!pairs.length) throw new SyntaxError(`Line ${header.lastLine + 1}, column 1: add at least one pair of outcomes after the header.`);
@@ -577,6 +610,7 @@ export function readPairsCsv(text, { allowDuplicateCaseIds = false, columns = {}
   });
   const input = { pairs, columns: Object.fromEntries(inputColumns) };
   if (groups) input.groups = groups;
+  if (context) input.context = context;
   return input;
 }
 

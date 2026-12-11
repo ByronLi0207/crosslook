@@ -98,6 +98,18 @@ test('CLI exports every paired failure in file order for follow-up', t => {
   assert.match(missing.stderr, /--failures-csv requires --pairs FILE/);
 });
 
+test('CLI exports the source shelfmark for every failed digitization pair', t => {
+  const input = sampleFile(t, 'Capture ID,Shelfmark,a,b\n'
+    + '0071,MAP-04 / folio 13,1,1\n0072,MAP-04 / folio 14,0,1\n'
+    + '0073,MAP-07 / folio 3,0,0\n0074,MAP-07 / folio 4,1,0\n');
+  const result = run('--pairs', input, '--id-column', 'Capture ID',
+    '--failures-csv', '--context-column', 'Shelfmark');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, 'Input columns: A = "a", B = "b", case ID = "Capture ID", context = "Shelfmark".\n');
+  assert.equal(result.stdout, '\uFEFFdata_pair_index,a,b,case_id,context\r\n'
+    + '2,0,1,0072,MAP-04 / folio 14\r\n3,0,0,0073,MAP-07 / folio 3\r\n4,1,0,0074,MAP-07 / folio 4\r\n');
+});
+
 test('CLI exports full-file success rates by service lane', t => {
   const input = sampleFile(t, 'Shipment,Service Lane,Original On Time,Revised On Time\n'
     + '0001,Urban AM,true,true\n0002,Regional PM,false,true\n'
@@ -124,6 +136,21 @@ test('CLI replays native Passed and Failed test outcomes', t => {
     + '2,1,0,T-002\r\n3,0,1,T-003\r\n4,0,0,T-004\r\n');
 });
 
+test('CLI scores both columns of an admissions audit with Match and Mismatch', t => {
+  const input = sampleFile(t, 'Document ID,Current Audit Result,Proposed Audit Result\n'
+    + '00460,Match,Match\n00461,Mismatch,Match\n00462,Match,Mismatch\n00464,Mismatch,Mismatch\n'
+    + '00465,Mismatch,Match\n');
+  const flags = ['--pairs', input, '--id-column', 'Document ID', '--a-column', 'Current Audit Result',
+    '--b-column', 'Proposed Audit Result', '--success-value', 'Match', '--failure-value', 'Mismatch'];
+  const summary = run(...flags, '--horizon', '4', '--stride', '2');
+  assert.equal(summary.status, 0, summary.stderr);
+  assert.match(summary.stdout, /Success rates in the file: A 40\.00%, B 60\.00%/);
+  const failures = run(...flags, '--failures-csv');
+  assert.equal(failures.status, 0, failures.stderr);
+  assert.equal(failures.stdout, '\uFEFFdata_pair_index,a,b,case_id\r\n'
+    + '2,0,1,00461\r\n3,1,0,00462\r\n4,0,0,00464\r\n5,0,1,00465\r\n');
+});
+
 test('CLI reads a semicolon export without changing decimal commas or case IDs', t => {
   const input = sampleFile(t, 'Ticket;Reader A;Reader B;Reference reading;Note\n'
     + '0008;1;0;123,450;"Confirm; check ""photo"""\n0009;0;0;70,001;"Field\ncheck"\n');
@@ -132,6 +159,142 @@ test('CLI reads a semicolon export without changing decimal commas or case IDs',
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stderr, 'Input columns: A = "Reader A", B = "Reader B", case ID = "Ticket".\n');
   assert.equal(result.stdout, '\uFEFFdata_pair_index,a,b,case_id\r\n1,1,0,0008\r\n2,0,0,0009\r\n');
+});
+
+test('CLI reads the tab-delimited timepoint export and groups routes as text', t => {
+  const input = sampleFile(t, 'Timepoint ID\tRoute ID\tBaseline Correct\tCandidate Correct\tReview Note\r\n'
+    + '07081-18\t007\t1\t1\t"Bay\t2, doors"\r\n07092-18\t007\t0\t1\t\r\n'
+    + '21049-10\t021\t1\t0\tDispatch check\r\n');
+  const flags = ['--pairs', input, '--delimiter', 'tab', '--id-column', 'Timepoint ID',
+    '--a-column', 'Baseline Correct', '--b-column', 'Candidate Correct'];
+  const result = run(...flags, '--group-csv', 'Route ID');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, '\uFEFFgroup,pairs,a_successes,b_successes,a_success_pct,b_success_pct,discordant\r\n'
+    + '007,2,1,2,50.00,100.00,1\r\n021,1,1,0,100.00,0.00,1\r\n');
+  const failures = run(...flags, '--failures-csv');
+  assert.equal(failures.status, 0, failures.stderr);
+  assert.equal(failures.stdout, '\uFEFFdata_pair_index,a,b,case_id\r\n2,0,1,07092-18\r\n3,1,0,21049-10\r\n');
+});
+
+test('CLI context preserves an exact shelfmark and accepts an empty field', t => {
+  const inputs = [
+    ['\uFEFFcase_id,a,b,Shelfmark, Shelfmark ,sample_id,v1_correct\r\n'
+      + '0071,0,1,"Caf\u00e9, ""East""\r\nDrawer 007",wrong,wrong,unused\r\n',
+    'case_id,context\r\n1,0,1,0071,"Caf\u00e9, ""East""\r\nDrawer 007"\r\n'],
+    ['a,b,Shelfmark\r\n1,0,\r\n', 'context\r\n1,1,0,\r\n'],
+    ['a,b,Shelfmark\n1,1,0072\n', 'context\r\n'],
+  ];
+  for (const [data, expected] of inputs) {
+    const result = run('--pairs', sampleFile(t, data), '--failures-csv', '--context-column', 'Shelfmark');
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, /context = "Shelfmark"/);
+    assert.equal(result.stdout, '\uFEFFdata_pair_index,a,b,' + expected);
+  }
+});
+
+test('CLI context rejects missing or ambiguous headers without creating partial output', t => {
+  const inputs = [
+    ['a,b, Shelfmark \n1,0,0071\n', /cannot find exact --context-column header "Shelfmark"/],
+    ['a,b,Shelfmark,Shelfmark\r\n1,0,0071,wrong\r\n', /Line 1, column 4: duplicate --context-column header "Shelfmark"/],
+    ['a,b,Shelfmark\n1,0\n', /Line 2, column 3 \(Shelfmark\): missing field/],
+  ];
+  for (const [data, expected] of inputs) {
+    const result = run('--pairs', sampleFile(t, data), '--failures-csv', '--context-column', 'Shelfmark');
+    assert.equal(result.status, 1, result.stdout);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, expected);
+  }
+  const result = run('--pairs', sampleFile(t, 'a,b,Shelfmark\n1,0,0071\n'), '--context-column', 'Shelfmark');
+  assert.equal(result.status, 1, result.stdout);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /--context-column requires --failures-csv/);
+});
+
+test('CLI tab input keeps empty fields beside quotes and preserves quoted tabs', t => {
+  const input = sampleFile(t, '\uFEFFcase_id\ta\tb\tNote\tStation\tTrailing\tv1_correct\tsample_id\r\n'
+    + '\r\n0071\t"1"\t0\t\t"Caf\u00e9\tEast, ""Bay 2""\r\nPlatform"\t\t0\twrong\r\n');
+  const flags = ['--pairs', input, '--delimiter', 'tab', '--failures-csv'];
+  const station = run(...flags, '--context-column', 'Station');
+  assert.equal(station.status, 0, station.stderr);
+  assert.equal(station.stderr, 'Input columns: A = "a", B = "b", case ID = "case_id", context = "Station".\n');
+  assert.equal(station.stdout, '\uFEFFdata_pair_index,a,b,case_id,context\r\n'
+    + '1,1,0,0071,"Caf\u00e9\tEast, ""Bay 2""\r\nPlatform"\r\n');
+  const empty = run(...flags, '--context-column', 'Trailing');
+  assert.equal(empty.status, 0, empty.stderr);
+  assert.equal(empty.stdout, '\uFEFFdata_pair_index,a,b,case_id,context\r\n1,1,0,0071,\r\n');
+});
+
+test('CLI tab input rejects empty records and locale numbers in outcome fields', t => {
+  const inputs = [
+    ['a\tb\tNote\r\n1\t0\t\r\n\t\t\r\n', /Line 3, column 1 \(a\): expected 0 or 1/],
+    ['a\tb\tNote\n1\t\t"Check"\n', /Line 2, column 2 \(b\): expected 0 or 1/],
+    ['a\tb\tNote\r\n1\t1,0\t1,234\r\n', /Line 2, column 2 \(b\): expected 0 or 1/],
+    ['a\tb\n1,0\n', /Line 2, column 2 \(b\): missing field.*include a tab/],
+    ['a\tb\tNote\n1\t0\t"open\n', /Line 2, column 3 \(Note\): malformed quoted field.*tabs/],
+  ];
+  for (const [data, expected] of inputs) {
+    const result = run('--pairs', sampleFile(t, data), '--delimiter', 'tab', '--failures-csv');
+    assert.equal(result.status, 1, result.stdout);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, expected);
+  }
+});
+
+test('CLI custom outcomes use exact headers with case and whitespace variants in data', t => {
+  const input = sampleFile(t, '\uFEFFv1_correct,v1_correct,b,sample_id,case_id,a,Note\r\n'
+    + 'Mismatch,Mismatch,Mismatch,wrong,"007, Caf\u00e9", mAtCh ,\r\n');
+  const result = run('--pairs', input, '--success-value', 'Match', '--failure-value', 'Mismatch', '--failures-csv');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, 'Input columns: A = "a", B = "b", case ID = "case_id".\n');
+  assert.equal(result.stdout, '\uFEFFdata_pair_index,a,b,case_id\r\n1,1,0,"007, Caf\u00e9"\r\n');
+});
+
+test('CLI custom outcomes reject missing, undeclared and ambiguous labels', t => {
+  const base = ['--success-value', 'Match', '--failure-value', 'Mismatch', '--failures-csv'];
+  for (const outcome of ['', '1', '"1,0"', 'Pending', 'Matched']) {
+    const result = run('--pairs', sampleFile(t, `a,b,Note\r\nMatch,${outcome},\r\n`), ...base);
+    assert.equal(result.status, 1, result.stdout);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /Line 2, column 2 \(b\): expected "Match" for success or "Mismatch" for failure/);
+  }
+  const duplicateAlias = sampleFile(t, 'v1_correct,V1 Correct,b\nMatch,Mismatch,Match\n');
+  const ambiguous = run('--pairs', duplicateAlias, ...base);
+  assert.equal(ambiguous.status, 1, ambiguous.stdout);
+  assert.equal(ambiguous.stdout, '');
+  assert.match(ambiguous.stderr, /ambiguous a headers/);
+
+  const input = sampleFile(t, 'a,b\nMatch,Mismatch\n');
+  for (const [flags, expected] of [
+    [['--success-value', 'Match'], /Provide both --success-value and --failure-value/],
+    [['--success-value', ' ', '--failure-value', 'Mismatch'], /with nonblank labels/],
+    [['--success-value', 'Match', '--failure-value', ' match '], /must be different/],
+  ]) {
+    const result = run('--pairs', input, ...flags);
+    assert.equal(result.status, 1, result.stdout);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, expected);
+  }
+  const missingInput = run('--success-value', 'Match', '--failure-value', 'Mismatch');
+  assert.equal(missingInput.status, 1, missingInput.stdout);
+  assert.equal(missingInput.stdout, '');
+  assert.match(missingInput.stderr, /--success-value requires --pairs FILE/);
+});
+
+test('CLI custom outcomes read canonically equivalent Unicode labels', t => {
+  const input = sampleFile(t, 'a,b,case_id\nRe\u0301vise\u0301,Unreviewed,0071\n');
+  const result = run('--pairs', input, '--success-value', 'R\u00e9vis\u00e9',
+    '--failure-value', 'Unreviewed', '--failures-csv');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, '\uFEFFdata_pair_index,a,b,case_id\r\n1,1,0,0071\r\n');
+});
+
+test('CLI custom outcomes reject canonically equivalent success and failure labels', t => {
+  const input = sampleFile(t, 'a,b\nR\u00e9vis\u00e9,Re\u0301vise\u0301\n');
+  const result = run('--pairs', input, '--success-value', 'R\u00e9vis\u00e9',
+    '--failure-value', 'Re\u0301vise\u0301', '--failures-csv');
+  assert.equal(result.status, 1, result.stdout);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /must be different/);
 });
 
 test('CLI grouping handles a single BOM/CRLF pair with exact headers and a quoted label', t => {
@@ -222,10 +385,10 @@ test('CLI semicolon input rejects locale decimals in outcomes and mixed separato
     assert.match(result.stderr, error);
   }
   const input = sampleFile(t, 'a,b\n1,0\n');
-  const unknown = run('--pairs', input, '--delimiter', 'tab', '--failures-csv');
+  const unknown = run('--pairs', input, '--delimiter', 'pipe', '--failures-csv');
   assert.equal(unknown.status, 1, unknown.stderr);
   assert.equal(unknown.stdout, '');
-  assert.match(unknown.stderr, /Use --delimiter comma or --delimiter semicolon/);
+  assert.match(unknown.stderr, /Use --delimiter comma, --delimiter semicolon, or --delimiter tab/);
   const explicitComma = run('--pairs', input, '--delimiter', 'comma', '--failures-csv');
   assert.equal(explicitComma.status, 0, explicitComma.stderr);
   assert.equal(explicitComma.stdout, run('--pairs', input, '--failures-csv').stdout);

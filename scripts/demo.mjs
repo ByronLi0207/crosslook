@@ -21,15 +21,19 @@ const help = `Usage: crosslook [options]
   --alpha <decimal>   False-positive target (0 < alpha < 1)
   --alternative <q>   A-win probability among discordances (0 <= q <= 1)
   --pairs <file>      Replay a local CSV with a,b and optional case_id (up to 100,000 pairs and 4 MiB)
-  --delimiter <name>  Use comma (default) or semicolon for a paired CSV. Requires --pairs.
+  --delimiter <name>  Use comma (default), semicolon, or tab for a paired file. Requires --pairs.
   --a-column <name>   Use this exact header for outcome A. Requires --pairs.
   --b-column <name>   Use this exact header for outcome B. Requires --pairs.
   --id-column <name>  Use this exact header for case IDs. Requires --pairs.
+  --success-value <text>  Use this custom success label in both outcome columns.
+  --failure-value <text>  Use this custom failure label in both outcome columns.
+                      Supply both custom labels with --pairs. They replace the default values.
   --allow-duplicate-case-ids  Treat rows with repeated case IDs as separate observations. Requires --pairs.
   --example           Replay the built-in example
   --csv               Write the design and per-look cutoffs as CSV
   --replay-csv        Write the replay as CSV. Requires --pairs or --example.
   --failures-csv      Write every pair with at least one failed outcome as CSV. Requires --pairs.
+  --context-column <name>  Copy an exact source column into the failures CSV. Requires --failures-csv.
   --group-csv <name>   Write full-file counts and rates by an exact source header. Requires --pairs.
   --report <file>     Save a paired report to a new .md or .csv file.
                       Requires --pairs, --rule, --a-name, and --b-name.
@@ -112,7 +116,9 @@ async function readPairInput(values) {
       allowDuplicateCaseIds: values['allow-duplicate-case-ids'],
       columns: { a: values['a-column'], b: values['b-column'], case_id: values['id-column'] },
       groupBy: values['group-csv'],
+      contextColumn: values['context-column'],
       delimiter: values.delimiter,
+      outcomeValues: { success: values['success-value'], failure: values['failure-value'] },
     });
   } catch (error) {
     const override = error instanceof DuplicateCaseIdError
@@ -121,13 +127,17 @@ async function readPairInput(values) {
   }
 }
 
-function failuresCsv(pairs) {
+function failuresCsv(pairs, context) {
   const header = ['data_pair_index', 'a', 'b'];
   if (pairs[0].length > 2) header.push('case_id');
+  if (context) header.push('context');
   const rows = [header];
   for (const [index, pair] of pairs.entries()) {
     const [a, b] = pair;
-    if (a === 0 || b === 0) rows.push([index + 1, ...pair]);
+    if (a !== 0 && b !== 0) continue;
+    const row = [index + 1, ...pair];
+    if (context) row.push(context[index]);
+    rows.push(row);
   }
   return spreadsheetCsv(rows);
 }
@@ -311,11 +321,14 @@ async function main() {
       'a-column': { type: 'string' },
       'b-column': { type: 'string' },
       'id-column': { type: 'string' },
+      'success-value': { type: 'string' },
+      'failure-value': { type: 'string' },
       'allow-duplicate-case-ids': { type: 'boolean' },
       example: { type: 'boolean' },
       csv: { type: 'boolean' },
       'replay-csv': { type: 'boolean' },
       'failures-csv': { type: 'boolean' },
+      'context-column': { type: 'string' },
       'group-csv': { type: 'string' },
       report: { type: 'string' },
       rule: { type: 'string' },
@@ -346,6 +359,10 @@ async function main() {
     }
     if (values.pairs === undefined) throw new Error('--failures-csv requires --pairs FILE.');
   }
+  const contextColumn = values['context-column'];
+  if (contextColumn !== undefined && !values['failures-csv']) {
+    throw new Error('--context-column requires --failures-csv.');
+  }
   const groupBy = values['group-csv'];
   if (groupBy !== undefined) {
     if (values.csv || values['replay-csv'] || values['failures-csv'] || values.report !== undefined) {
@@ -356,14 +373,16 @@ async function main() {
   if (values['allow-duplicate-case-ids'] && values.pairs === undefined) {
     throw new Error('--allow-duplicate-case-ids requires --pairs FILE.');
   }
-  const mappingFlag = ['a-column', 'b-column', 'id-column', 'delimiter'].find(flag => values[flag] !== undefined);
+  const mappingFlag = ['a-column', 'b-column', 'id-column', 'delimiter', 'success-value', 'failure-value']
+    .find(flag => values[flag] !== undefined);
   if (mappingFlag && values.pairs === undefined) throw new Error(`--${mappingFlag} requires --pairs FILE.`);
   const report = reportOptions(values);
   if (values['failures-csv'] || groupBy !== undefined) {
-    const { pairs, columns, groups } = await readPairInput(values);
+    const { pairs, columns, groups, context } = await readPairInput(values);
     const groupLabel = groups ? `, group = ${JSON.stringify(groupBy)}` : '';
-    console.error(`Input columns: ${formatPairColumns(columns)}${groupLabel}.`);
-    process.stdout.write(groups ? groupCsv(pairs, groups) : failuresCsv(pairs));
+    const contextLabel = context ? `, context = ${JSON.stringify(contextColumn)}` : '';
+    console.error(`Input columns: ${formatPairColumns(columns)}${groupLabel}${contextLabel}.`);
+    process.stdout.write(groups ? groupCsv(pairs, groups) : failuresCsv(pairs, context));
     return;
   }
 

@@ -424,6 +424,20 @@ Input columns: A = "Candidate Outcome", B = "Baseline Outcome", case ID = "Test 
 Discordant wins in the file: 2 A, 0 B. Discordant wins within the plan: 2 A, 0 B.
 ```
 
+Use `--success-value LABEL --failure-value LABEL` when both outcome columns use the same two custom labels. These labels replace the defaults for that file. Matching ignores case and surrounding whitespace and accepts canonically equivalent Unicode spellings.
+
+```sh
+printf 'Document ID,Current Audit Result,Proposed Audit Result\n00460,Match,Match\n00461,Mismatch,Match\n' > routing-audit.csv
+node scripts/demo.mjs --pairs routing-audit.csv --id-column 'Document ID' \
+  --a-column 'Current Audit Result' --b-column 'Proposed Audit Result' \
+  --success-value Match --failure-value Mismatch --failures-csv
+```
+
+```csv
+data_pair_index,a,b,case_id
+2,0,1,00461
+```
+
 For cumulative arm counts, see [Simulate an unpaired A/B plan](#simulate-an-unpaired-ab-plan).
 
 For a semicolon-separated paired export, pass `--delimiter semicolon` and quote fields containing semicolons or line breaks. Use the same outcome values as for comma-delimited input. The CSV exports use commas.
@@ -436,6 +450,18 @@ node scripts/demo.mjs --pairs meter-reads.csv --delimiter semicolon --id-column 
 ```csv
 data_pair_index,a,b,case_id
 1,1,0,0008
+```
+
+For a UTF-8 tab-delimited export, pass `--delimiter tab`. The same header and outcome rules apply, and the export still uses commas.
+
+```sh
+printf 'Timepoint ID\tRoute ID\ta\tb\n07081-18\t007\t1\t1\n07092-18\t007\t0\t1\n' > timepoints.tsv
+node scripts/demo.mjs --pairs timepoints.tsv --delimiter tab --group-csv 'Route ID'
+```
+
+```csv
+group,pairs,a_successes,b_successes,a_success_pct,b_success_pct,discordant
+007,2,1,2,50.00,100.00,1
 ```
 
 If an ID repeats, check the two reported lines and remove the duplicate row or give distinct cases distinct IDs. If distinct cases intentionally share an ID, pass `--allow-duplicate-case-ids` with `--pairs` or confirm that file in the browser. Every row then counts as a separate case.
@@ -495,6 +521,18 @@ data_pair_index,a,b,case_id
 2,1,0,INSP-10422
 8,0,1,INSP-10428
 9,0,0,INSP-10429
+```
+
+Add `--context-column HEADER` to the failure export to carry one original field, such as the shelfmark for a rescan. Select its exact source header. The export appends a `context` column and preserves empty fields.
+
+```sh
+printf 'Capture ID,Shelfmark,a,b\n0071,MAP-04 / folio 13,1,1\n0072,MAP-04 / folio 14,0,1\n' > captures.csv
+node scripts/demo.mjs --pairs captures.csv --id-column 'Capture ID' --failures-csv --context-column Shelfmark
+```
+
+```csv
+data_pair_index,a,b,case_id,context
+2,0,1,0072,MAP-04 / folio 14
 ```
 
 Use `--group-csv HEADER` for descriptive counts and percentage rates by an exact source header across the full file. Groups are listed in first-seen order, and every row needs a group value. Import the `group` column as text to preserve labels such as route codes with leading zeros.
