@@ -397,9 +397,9 @@ Run `npm run demo -- --example` to replay the built-in sequence. Repeated peekin
 
 ## Work with your own pairs
 
-Use `a` and `b` for the two outcomes and `case_id` for an optional unique ID. Columns can appear in any order, and unrelated named columns are ignored. Include one field per header in each data row. Give each outcome as `0` or `1`, `true` or `false`, `yes` or `no`, or `pass` or `fail`. Outcome text is case-insensitive. Keep leading zeros and quote IDs that contain commas. [Four-row example CSV](example-pairs.csv).
+Use `a` and `b` for the two outcomes and `case_id` for an optional unique ID. Columns can appear in any order, and unrelated named columns are ignored. Include one field per header in each data row. Give each outcome as `0` or `1`, `true` or `false`, `yes` or `no`, or `pass` or `fail`. Outcome text is case-insensitive. Keep leading zeros in IDs. Enclose fields containing commas, line breaks, or quotes in double quotes and double any interior quotes. [Four-row example CSV](example-pairs.csv).
 
-Automatic matching checks the standard spelling first, then case or spacing variants such as `Case ID`, then the corresponding fallback `v1_correct`, `v2_correct`, or `sample_id`. To select a header in the CLI, pass `--a-column`, `--b-column`, or `--id-column` with the exact header text, quoting names with spaces. The CLI summary, browser replay, and Markdown report show the columns used. CSV commands show them on standard error.
+Automatic matching checks the exact standard header first, then case or spacing variants such as `Case ID`, then the corresponding fallback `v1_correct`, `v2_correct`, or `sample_id`. To resolve competing names, rename the intended column to the standard spelling or select it in the CLI with `--a-column`, `--b-column`, or `--id-column`. Pass the exact header text and quote names with spaces. The CLI summary, browser replay, and Markdown report show the columns used. CSV commands show them on standard error.
 
 Replay a three-case evaluation export with custom headers and an extra `Suite` column.
 

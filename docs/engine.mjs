@@ -369,15 +369,27 @@ function pairFieldLocation(lineNumber, column, name) {
   return `Line ${lineNumber}, column ${column + 1}${name ? ` (${name})` : ''}`;
 }
 
-export function readCsvFields(line, malformedField) {
-  const pattern = /(?:\s*"((?:[^"]|"")*)"\s*|([^",]*))(,|$)/y;
+function readCsvRecord(text, offset, line, malformedField) {
+  const pattern = /(?:[^\S\r\n]*"((?:[^"]|"")*)"[^\S\r\n]*|([^",\r\n]*))(,|\r\n|\r|\n|$)/y;
+  pattern.lastIndex = offset;
+  const lineBreak = /\r\n|\r|\n/g;
   const fields = [];
+  const fieldLines = [];
   while (true) {
-    const match = pattern.exec(line);
-    if (!match) throw malformedField(fields.length);
-    fields.push(match[1]?.replaceAll('""', '"') ?? match[2]);
-    if (!match[3]) return fields;
+    const match = pattern.exec(text);
+    if (!match) throw malformedField(fields.length, line);
+    const [, quoted, plain, delimiter] = match;
+    fields.push(quoted?.replaceAll('""', '"') ?? plain);
+    fieldLines.push(line);
+    if (quoted) {
+      while (lineBreak.test(quoted)) line++;
+    }
+    if (delimiter !== ',') return { fields, fieldLines, lastLine: line, nextOffset: pattern.lastIndex };
   }
+}
+
+export function readCsvFields(line, malformedField) {
+  return readCsvRecord(line, 0, 1, malformedField).fields;
 }
 
 export function decodeCsvBytes(bytes, { ignoreBOM = false } = {}) {
@@ -407,32 +419,50 @@ export function decodeCsvBytes(bytes, { ignoreBOM = false } = {}) {
 
 export class DuplicateCaseIdError extends SyntaxError {}
 
-function readPairFields(line, lineNumber, headers) {
-  return readCsvFields(line, column => new SyntaxError(
-    `${pairFieldLocation(lineNumber, column, headers?.[column])}: malformed quoted field. Keep the field on one line, enclose it in double quotes, and double any quotes inside it.`
-  ));
+function* readPairRecords(text, malformedField) {
+  let offset = 0;
+  let line = 1;
+  while (offset < text.length) {
+    const record = readCsvRecord(text, offset, line, malformedField);
+    if (text.slice(offset, record.nextOffset).trim()) yield record;
+    offset = record.nextOffset;
+    line = record.lastLine + 1;
+  }
 }
 
-function findPairColumn(role, requested, headers, normalized, lineNumber) {
+function findPairColumn(role, requested, { fields: headers, fieldLines }, trimmed, normalized) {
   const flag = PAIR_COLUMN_FLAGS[role];
   const explicit = requested !== undefined;
-  const name = explicit ? requested.trim() : role;
-  if (!name) throw new SyntaxError(`${flag} requires a nonblank header name.`);
-  const exact = explicit || headers.includes(name);
-  const candidates = exact ? headers : normalized;
-  const key = exact || normalized.includes(name) ? name : PAIR_HEADER_ALIASES[role];
+  const name = requested ?? role;
+  const location = pairFieldLocation(fieldLines[0], 0);
+  if (!name.trim()) {
+    throw new SyntaxError(`${location}: ${flag} requires a nonblank header name. Use the name of an existing header.`);
+  }
+  let candidates = headers;
+  let key = name;
+  if (!headers.includes(name)) {
+    if (explicit) {
+      candidates = trimmed;
+      key = name.trim();
+    } else {
+      candidates = normalized;
+      key = normalized.includes(role) ? role : PAIR_HEADER_ALIASES[role];
+    }
+  }
   const index = candidates.indexOf(key);
   if (index === -1) {
-    if (explicit) throw new SyntaxError(`Line ${lineNumber}: cannot find ${flag} header ${JSON.stringify(name)}.`);
+    if (explicit) {
+      throw new SyntaxError(`${location}: cannot find ${flag} header ${JSON.stringify(name)}. Use the name of an existing header or rename the intended column to match.`);
+    }
     return index;
   }
   const duplicate = candidates.indexOf(key, index + 1);
   if (duplicate !== -1) {
     const first = JSON.stringify(headers[index]);
     const second = JSON.stringify(headers[duplicate]);
-    const repair = headers[index] === headers[duplicate] ? `Give one ${first} column a unique header.`
-      : `Select a header with ${flag}.`;
-    throw new SyntaxError(`${pairFieldLocation(lineNumber, duplicate)}: ambiguous ${role} headers ${first} and ${second}. ${repair}`);
+    const repair = first === second ? `Give one ${first} column a unique header.`
+      : `Rename the intended column to "${role}" or select its exact header with ${flag}.`;
+    throw new SyntaxError(`${pairFieldLocation(fieldLines[duplicate], duplicate)}: ambiguous ${role} headers ${first} and ${second}. ${repair}`);
   }
   return index;
 }
@@ -444,55 +474,61 @@ export function formatPairColumns({ a, b, case_id: caseId }) {
 
 export function readPairsCsv(text, { allowDuplicateCaseIds = false, columns = {} } = {}) {
   if (typeof text !== 'string') throw new TypeError('CSV content must be text.');
-  const lines = text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/);
-  const headerIndex = lines.findIndex(line => line.trim());
-  if (headerIndex === -1) throw new SyntaxError('Line 1, column 1: missing CSV header a,b.');
-  const headerLine = headerIndex + 1;
-  const headers = readPairFields(lines[headerIndex], headerLine).map(field => field.trim());
-  const normalized = headers.map(name => name.toLowerCase().replace(/\s+/g, '_'));
+  let trimmed;
+  const records = readPairRecords(text.replace(/^\uFEFF/, ''), (column, line) => new SyntaxError(
+    `${pairFieldLocation(line, column, trimmed?.[column])}: malformed quoted field. Separate fields with commas, enclose fields containing commas or line breaks in double quotes, and double any quotes inside them.`
+  ));
+  const { value: header } = records.next();
+  if (!header) throw new SyntaxError('Line 1, column 1: missing CSV header a,b.');
+  const { fields: headers, fieldLines: headerLines } = header;
+  trimmed = headers.map(field => field.trim());
+  const normalized = trimmed.map(name => name.toLowerCase().replace(/\s+/g, '_'));
   const positions = Object.entries(PAIR_COLUMN_FLAGS).map(([role, flag]) =>
-    ({ role, flag, index: findPairColumn(role, columns[role], headers, normalized, headerLine) }));
+    ({ role, flag, index: findPairColumn(role, columns[role], header, trimmed, normalized) }));
   const missing = positions.filter(({ role, index }) => role !== 'case_id' && index === -1);
   if (missing.length) {
     const names = missing.map(({ role }) => role).join(' and ');
     const flags = missing.map(({ flag }) => flag).join(' and ');
     const label = missing.length === 1 ? 'header' : 'headers';
-    throw new SyntaxError(`Line ${headerLine}: missing required ${label} ${names}. Use "a,b" as the outcome headers or select them with ${flags}. Use "case_id,a,b" or --id-column to include case IDs.`);
+    const location = pairFieldLocation(headerLines[0], 0);
+    throw new SyntaxError(`${location}: missing required ${label} ${names}. Re-export as UTF-8 CSV with commas between fields if needed. Use "a,b" as the outcome headers or select them with ${flags}. Use "case_id,a,b" or --id-column to include case IDs.`);
   }
   const selected = positions.filter(({ index }) => index !== -1);
-  if (new Set(selected.map(({ index }) => index)).size !== selected.length) {
-    throw new SyntaxError(`Line ${headerLine}: A, B, and case ID must use distinct columns. Check the selected headers.`);
+  for (const [position, { index, flag }] of selected.entries()) {
+    const shared = selected.find((other, i) => i > position && other.index === index);
+    if (shared) {
+      const location = pairFieldLocation(headerLines[index], index, trimmed[index]);
+      throw new SyntaxError(`${location}: A, B, and case ID must use distinct columns. Use ${flag} or ${shared.flag} to select a different header.`);
+    }
   }
 
   const pairs = [];
   const [aColumn, bColumn, idColumn] = positions.map(({ index }) => index);
   const outcomeColumns = [aColumn, bColumn];
   const firstLineByCaseId = idColumn !== -1 && !allowDuplicateCaseIds ? new Map() : null;
-  for (let index = headerLine; index < lines.length; index++) {
-    const line = lines[index];
-    if (!line.trim()) continue;
-    const lineNumber = index + 1;
+  for (const { fields: values, fieldLines, lastLine } of records) {
     if (pairs.length === MAX_PAIRS) {
-      throw new RangeError(`Line ${lineNumber}, column 1: Use at most ${MAX_PAIRS} pairs.`);
+      throw new RangeError(`${pairFieldLocation(fieldLines[0], 0)}: Use at most ${MAX_PAIRS} pairs.`);
     }
-    const values = readPairFields(line, lineNumber, headers);
     if (values.length < headers.length) {
-      const missingHeader = headers[values.length];
-      throw new SyntaxError(`${pairFieldLocation(lineNumber, values.length, missingHeader)}: missing field. Match the number of fields in the header.`);
+      const location = pairFieldLocation(lastLine, values.length, trimmed[values.length]);
+      throw new SyntaxError(`${location}: missing field. Match the number of fields in the header and include a comma for an empty field.`);
     }
     if (values.length > headers.length) {
-      throw new SyntaxError(`${pairFieldLocation(lineNumber, headers.length)}: extra field. Match the number of fields in the header.`);
+      const location = pairFieldLocation(fieldLines[headers.length], headers.length);
+      throw new SyntaxError(`${location}: extra field. Match the number of fields in the header. Quote values containing commas or remove surplus fields.`);
     }
     const pair = outcomeColumns.map(column => {
       const value = PAIR_OUTCOMES.get(values[column].trim().toLowerCase());
       if (value === undefined) {
-        throw new SyntaxError(`${pairFieldLocation(lineNumber, column, headers[column])}: expected 0 or 1, true/false, yes/no, or pass/fail. Check the original outcome.`);
+        throw new SyntaxError(`${pairFieldLocation(fieldLines[column], column, trimmed[column])}: expected 0 or 1, true/false, yes/no, or pass/fail. Check the original outcome.`);
       }
       return value;
     });
     if (idColumn !== -1) {
       const caseId = values[idColumn];
-      const location = pairFieldLocation(lineNumber, idColumn, headers[idColumn]);
+      const line = fieldLines[idColumn];
+      const location = pairFieldLocation(line, idColumn, trimmed[idColumn]);
       if (!caseId.trim()) {
         throw new SyntaxError(`${location}: missing case ID. Enter the original case ID.`);
       }
@@ -500,13 +536,17 @@ export function readPairsCsv(text, { allowDuplicateCaseIds = false, columns = {}
       if (firstLine !== undefined) {
         throw new DuplicateCaseIdError(`${location}: duplicate case ID ${JSON.stringify(caseId)} (first seen on line ${firstLine}). Remove duplicate rows or give distinct cases unique IDs.`);
       }
-      firstLineByCaseId?.set(caseId, lineNumber);
+      firstLineByCaseId?.set(caseId, line);
       pair.push(caseId);
     }
     pairs.push(pair);
   }
-  if (!pairs.length) throw new SyntaxError(`Line ${headerLine + 1}, column 1: add at least one pair of outcomes after the header.`);
-  return { pairs, columns: Object.fromEntries(selected.map(({ role, index }) => [role, headers[index]])) };
+  if (!pairs.length) throw new SyntaxError(`Line ${header.lastLine + 1}, column 1: add at least one pair of outcomes after the header.`);
+  const inputColumns = selected.map(({ role, index }) => {
+    const name = trimmed[index];
+    return [role, trimmed.indexOf(name) === trimmed.lastIndexOf(name) ? name : headers[index]];
+  });
+  return { pairs, columns: Object.fromEntries(inputColumns) };
 }
 
 export function parsePairsCsv(text, options) {

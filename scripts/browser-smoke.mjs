@@ -152,7 +152,7 @@ async function checkCsvImport(page) {
   await file.setInputFiles({
     name: 'spreadsheet.csv', mimeType: 'text/csv',
     buffer: Buffer.from('\uFEFF\r\n sample_id , " v1_correct " , source , v2_correct \r\n'
-      + '0001,TRUE,"team, internal",FALSE\r\n\r\n0002,yes,,pass\r\n0003,fail,notes,TrUe\r\n'),
+      + '0001,TRUE,"team,\r\n\r\ninternal",FALSE\r\n\r\n0002,yes,,pass\r\n0003,fail,notes,TrUe\r\n'),
   });
   await page.getByText('Loaded: spreadsheet.csv', { exact: true }).waitFor();
   assert.equal(await page.locator('#replay-error').isVisible(), false);

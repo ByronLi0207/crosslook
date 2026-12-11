@@ -313,7 +313,7 @@ test('bounded CSV parser preserves order and explains malformed input', () => {
 });
 
 test('paired CSV points to a missing header and reports unmatched row widths', () => {
-  assert.throws(() => parsePairsCsv('a,status\n1,0'), /Line 1: missing required header b/i);
+  assert.throws(() => parsePairsCsv('a,status\n1,0'), /Line 1, column 1: missing required header b/i);
   assert.throws(() => parsePairsCsv('a,b,ticket\n1,0'), /Line 2, column 3 \(ticket\).*missing field/i);
 });
 

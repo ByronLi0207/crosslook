@@ -86,6 +86,109 @@ test('CLI ignores extra named fields and prefers exact paired headers over alias
   assert.match(rejected.stderr, /ambiguous.*v1_correct.*V1 Correct.*--a-column/i);
 });
 
+test('CLI gives literal paired headers precedence over padded variants', t => {
+  const input = sampleFile(t, '\uFEFF" a ",a,v1_correct,b,sample_id,Notes\r\n'
+    + 'fail,pass,fail,no,QT-001,"West, bench"\r\n');
+  const result = run('--pairs', input, '--horizon', '1', '--replay-csv');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, 'Input columns: A = "a", B = "b", case ID = "sample_id".\n');
+  assert.match(result.stdout, /^1,1,0.05,0.6,fixed,1,true,1,1,1,.*?,QT-001$/m);
+});
+
+test('CLI rejects two standard variants when the literal paired header is absent', t => {
+  const input = sampleFile(t, '" a ",A,b,sample_id\nfail,pass,fail,Q-01\n');
+  const result = run('--pairs', input, '--horizon', '1');
+  assert.equal(result.status, 1, result.stdout);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /Line 1, column 2: ambiguous a headers " a " and "A".*Rename.*"a".*--a-column/);
+});
+
+test('CLI explicit column names can distinguish surrounding spaces', t => {
+  const input = sampleFile(t, '" Candidate ",Candidate,Reference,sample_id\npass,fail,no,QT-002\n');
+  const flags = ['--pairs', input, '--b-column', 'Reference', '--horizon', '1', '--replay-csv'];
+  const padded = run(...flags, '--a-column', ' Candidate ');
+  assert.equal(padded.status, 0, padded.stderr);
+  assert.match(padded.stderr, /A = " Candidate "/);
+  assert.match(padded.stdout, /^1,1,0.05,0.6,fixed,1,true,1,1,1,.*?,QT-002$/m);
+  const plain = run(...flags, '--a-column', 'Candidate');
+  assert.equal(plain.status, 0, plain.stderr);
+  assert.match(plain.stderr, /A = "Candidate"/);
+  assert.match(plain.stdout, /^1,1,0.05,0.6,fixed,1,false,/m);
+});
+
+test('CLI keeps quoted multiline metadata within its original pair', t => {
+  const input = sampleFile(t, '\uFEFFv2_correct,Notes,sample_id,v1_correct,Measured\r\n'
+    + 'FALSE,"First check\r\n\r\nRetest, ""near limit""",lot-0001,PASS,"1,250"\r\n'
+    + 'yes,On hold,lot-0002,no,"0,45"\r\n'
+    + 'pass,,lot-0003,true,\r\n'
+    + '0,Late review,lot-0004,1,1e-15\r\n');
+  const result = run('--pairs', input, '--horizon', '3', '--replay-csv');
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^3,1,0.05,0.6,fixed,1,true,1,1,1,.*?,lot-0001$/m);
+  assert.match(result.stdout, /^3,1,0.05,0.6,fixed,3,true,4,2,1,.*?,lot-0004$/m);
+  const summary = run('--pairs', input, '--horizon', '3');
+  assert.equal(summary.status, 0, summary.stderr);
+  assert.match(summary.stdout, /Local replay: 4 pairs, 3 discordant/);
+  assert.match(summary.stdout, /A 75.00%, B 50.00%. A minus B: 25.00 percentage points/);
+});
+
+test('CLI locates a missing outcome on the physical line after a quoted note', t => {
+  const input = sampleFile(t, 'sample_id,Notes,v1_correct,v2_correct\r\n'
+    + 'lot-0009,"Initial\r\nRetest",,FALSE\r\n');
+  const result = run('--pairs', input);
+  assert.equal(result.status, 1, result.stdout);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /Line 3, column 3 \(v1_correct\).*expected 0 or 1/);
+});
+
+test('CLI points out the shared header and both flags when mappings collide', t => {
+  const input = sampleFile(t, '\r\nsample_id,Decision,v2_correct\r\nlot-005,FALSE,TRUE\r\n');
+  const result = run('--pairs', input, '--a-column', 'Decision', '--b-column', 'Decision');
+  assert.equal(result.status, 1, result.stdout);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /Line 2, column 2 \(Decision\).*distinct columns.*--a-column.*--b-column.*different header/);
+});
+
+test('CLI explains how to repair a missing explicit column name', t => {
+  const input = sampleFile(t, '\r\nv1_correct,v2_correct,sample_id\r\nTRUE,FALSE,lot-005\r\n');
+  const result = run('--pairs', input, '--id-column', 'Run ID');
+  assert.equal(result.status, 1, result.stdout);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /Line 2, column 1: cannot find --id-column header "Run ID".*existing header/);
+});
+
+test('CLI explains how to repair a blank explicit column name', t => {
+  const input = sampleFile(t, '\r\nv1_correct,v2_correct,sample_id\r\nTRUE,FALSE,lot-005\r\n');
+  const result = run('--pairs', input, '--a-column', ' ');
+  assert.equal(result.status, 1, result.stdout);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /Line 2, column 1: --a-column requires a nonblank header name.*existing header/);
+});
+
+test('CLI tells users how to re-export a semicolon-separated file', t => {
+  const input = sampleFile(t, '\uFEFFsample_id;v1_correct;v2_correct;rate\r\n0001;TRUE;FALSE;0,45\r\n');
+  const result = run('--pairs', input);
+  assert.equal(result.status, 1, result.stdout);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /Line 1, column 1: missing required headers a and b.*re-export.*commas between fields/i);
+});
+
+test('CLI explains how to repair an unquoted decimal comma', t => {
+  const input = sampleFile(t, 'sample_id,v1_correct,v2_correct,rate\r\n0001,TRUE,FALSE,0,45\r\n');
+  const result = run('--pairs', input);
+  assert.equal(result.status, 1, result.stdout);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /Line 2, column 5: extra field.*Quote values containing commas/);
+});
+
+test('CLI explains how to repair a missing trailing field', t => {
+  const input = sampleFile(t, 'sample_id,v1_correct,v2_correct,rate\r\n0001,TRUE,FALSE\r\n');
+  const result = run('--pairs', input);
+  assert.equal(result.status, 1, result.stdout);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /Line 2, column 4 \(rate\): missing field.*include a comma for an empty field/);
+});
+
 test('CLI replays case IDs in either column position and matches the first crossing found by enumeration', t => {
   const cases = [
     ['CMP-0001', 1, 0],
@@ -177,7 +280,7 @@ test('CLI lists both missing paired headers and explains how to keep the ID', t 
   assert.equal(result.status, 1, result.stdout);
   assert.equal(result.stdout, '');
   assert.ok(result.stderr.includes(JSON.stringify(input)), result.stderr);
-  assert.match(result.stderr, /Line 1: missing required headers a and b\./);
+  assert.match(result.stderr, /Line 1, column 1: missing required headers a and b\./);
   assert.match(result.stderr, /select them with --a-column and --b-column/);
   assert.match(result.stderr, /--id-column to include case IDs/);
   assert.match(result.stderr, /"case_id,a,b"/);
