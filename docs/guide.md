@@ -303,12 +303,6 @@ In the [default output](../README.md#run-the-comparison), compare each false-pos
 
 Run `npm run demo -- --example` to replay the built-in sequence. Repeated peeking first rejects on discordance 6, corresponding to pair 8. The other rules never reject on this replay.
 
-Use `--details` with the paired design to see why an A-win or B-win probability rounded to 0 or 1. Try this example to see the rounding warning.
-
-```sh
-npx github:ByronLi0207/crosslook --alternative 0.999999999999999999 --details
-```
-
 ## Work with your own pairs
 
 Import a UTF-8 CSV with `a,b` in that order, and one pair per row in observation order. Give each system a score of 0 or 1 per case. You can add `case_id` before `a` or after `b`. With this column, give each case a unique ID. Keep leading zeros and quote IDs that contain commas. Header case and surrounding spaces are ignored. Remove unrelated columns before importing. The bundled four-row file includes all four outcomes. [Four-row example CSV](example-pairs.csv).
@@ -339,7 +333,7 @@ Pass `--pairs` followed by a local filename to replay your own ordered cases. Ru
 
 ## Export a design or a replay
 
-Download design CSV exports one row per rule and scheduled look. Generate the default design in a terminal with `node scripts/demo.mjs --csv > design.csv`. See [how to save cutoffs for a case budget](#save-the-cutoffs-for-each-look) or **CSV columns** on the method page.
+In the browser, **Download design CSV** saves one row per rule and scheduled look. Generate the default design in a terminal with `node scripts/demo.mjs --csv > design.csv`. See [how to save cutoffs for a case budget](#save-the-cutoffs-for-each-look) or **CSV columns** on the method page.
 
 From the repository root, export the built-in replay to a CSV file.
 
@@ -354,7 +348,7 @@ horizon,stride,alpha,alternative,policy,discordances,look_reached,data_pair_inde
 100,1,0.05,0.6,fixed,1,true,2,1,1,1,,,false
 ```
 
-Download replay CSV adds the observed statistics to the applied schedule and cutoffs. If the input has `case_id`, the replay CSV adds that column with the ID of the pair that reached each look. Unreached looks have a blank ID. Export the crossing example from the terminal with this command.
+In the browser, **Download replay CSV** saves the observed results along with the schedule and cutoffs in use. If the input has `case_id`, the replay CSV adds that column with the ID of the pair that reached each look. Unreached looks have a blank ID. Export the crossing example from the terminal with this command.
 
 ```sh
 node scripts/demo.mjs --replay-csv --horizon 10 --stride 2 --pairs docs/replay-pairs.csv > replay.csv
@@ -393,8 +387,8 @@ Set `--trials` to change the number of simulations per scenario and `--alpha` to
 ## Rules and assumptions
 
 - Final only and repeated peeking. Both use the two-sided conditional exact McNemar test. Repeated peeking applies the ordinary threshold at every scheduled look.
-- Linear alpha spending. The engine selects symmetric boundaries while keeping the cumulative null probability at or below the proportion of the budget allocated through each look. The plan fixes both the horizon and the look schedule.
-- Anytime-valid e-process. A uniform beta mixture of Bernoulli likelihood ratios starts at 1 and rejects at an e-value of at least `1 / alpha`. The comparison chart samples it on the same look schedule.
+- Linear alpha spending. The share of the false-positive budget available by each check matches the share of planned discordant pairs seen so far. The chance of a false positive by that check stays within that share. A and B need the same number of wins to cross the cutoff. Set the final discordance count and check schedule before you start.
+- Anytime-valid. The rule rejects when its evidence score (e-value) is at least `1 / alpha`, where `alpha` is the false-positive target. The score starts at 1 and averages the evidence over all possible A-win probabilities with equal weight. The chart shows the chance of rejection by each check on the shared schedule.
 
 The null requires the A/B sign of each discordance to be fair conditional on the preceding history. The alternative uses independent signs with a constant A-win probability among discordances. This probability is distinct from the marginal success rate or absolute lift. The tool covers one matched endpoint with two-sided rules. The CLI and browser accept a paired horizon of up to 1,000 discordances and up to 100,000 CSV input rows and 4 MiB per file. The browser accepts alpha values from 1% through 20%. Design inputs should be fixed before examining data. For the paired rules, independent-arm tests, clustered dependence, unblinded reordering, missing pair outcomes, and multiplicity across endpoints require other methods.
 
@@ -415,10 +409,18 @@ CROSSLOOK_BROWSER_CHANNEL=chrome npm run test:browser
 
 `npm test` runs an exhaustive short-path check and tests boundaries, replay, CSV, and numerical results. The checked-in base R fixture uses `binom.test`, `pbinom`, `lbeta`, and an independently written survivor convolution for seven configurations. One test reproduces the two-sided exact p-value of 0.0703 (rounded) from Fagerland et al.'s worked example. [Primary paper](https://doi.org/10.1186/1471-2288-13-91).
 
-GitHub Actions runs the unit tests on Node 22 and 24, checks the installed CLI on Node 22, and runs one Chromium job for the web app and CSV workflow. The same workflow can run Firefox or WebKit when started manually. The app, CLI, and Node tests have no npm runtime dependencies. R is needed only to regenerate the fixture.
-
 ## Related tools
 
 - Use gsDesign in R to [calculate exact binomial crossing probabilities](https://github.com/keaven/gsDesign/blob/v3.11.0/man/gsBinomialExact.Rd) or [set group-sequential boundaries](https://github.com/keaven/gsDesign/blob/v3.11.0/man/gsDesign.Rd).
 - Use [sequential-analysis](https://pypi.org/project/sequential-analysis/0.1.0/#methods) for sequential sign tests in Python.
 - Use [@elastic/statistics](https://unpkg.com/@elastic/statistics%400.0.4/README.md) for fixed-look exact, mid-p, or asymptotic McNemar tests.
+
+## For maintainers
+
+GitHub Actions runs the unit tests on Node 22 and 24. On Node 22 it also checks that the installed CLI runs. It checks the web app and CSV workflow in Chromium by default. When starting the workflow manually, you can choose Firefox or WebKit. The app, CLI, and Node tests have no npm runtime dependencies. R is needed only to regenerate the test fixture.
+
+Use `--details` to see the CLI warning when an A-win or B-win probability rounds to 0 or 1. This example triggers the warning.
+
+```sh
+npx github:ByronLi0207/crosslook --alternative 0.999999999999999999 --details
+```

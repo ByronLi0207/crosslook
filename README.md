@@ -26,7 +26,7 @@ q is the A-win probability among discordances. Power counts rejection in either 
 Use --csv > design.csv to save the cutoffs for each look.
 ```
 
-See [how to read the comparison](docs/guide.md#compare-the-monitoring-rules).
+A pair is discordant when one system succeeds and the other fails. A look is a check after a scheduled number of these pairs. In the power calculation, `q` is the assumed chance that A is the system that succeeds in a discordant pair. [How to read the comparison](docs/guide.md#compare-the-monitoring-rules).
 
 Run the `npx` example above from an empty directory. Run the table commands from the root of a clone.
 
