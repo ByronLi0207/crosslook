@@ -51,7 +51,7 @@ function markdownTable(columns, rows) {
 
 export async function writeReplayReport(options, design, observed, pairs) {
   const { output, format, source, rule, aName, bName, score, allowDuplicates } = options;
-  const { config: { alpha, alternative, stride, horizon }, looks } = design;
+  const { config: { alpha, stride, horizon }, looks } = design;
   const { pairCount, discordant, jointSuccesses, aWins, bWins, monitored } = observed;
   const crossing = observed.firstCrossings[rule];
   const direction = crossing && (crossing.aWins > crossing.n - crossing.aWins ? 'A' : 'B');
@@ -59,11 +59,9 @@ export async function writeReplayReport(options, design, observed, pairs) {
     : `${noCrossingStatus(rule, observed.rows.length, monitored === horizon)}.`;
   const { version } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
   const ruleName = POLICY_LABELS[rule];
-  const runDetails = [
-    ['Crosslook version', version], ['Input file', source], ['Rule', ruleName],
-    ['A version', aName], ['B version', bName], ['Score of 1', score],
-    ['False-positive target (%)', scaleDecimal(alpha, 2)],
-  ];
+  const runDetails = [['Crosslook version', version], ['Input file', source], ['Rule', ruleName]];
+  const versions = [['A version', aName], ['B version', bName]];
+  const scoring = [['Score of 1', score], ['False-positive target (%)', scaleDecimal(alpha, 2)]];
   const full = snapshot('Full file', pairCount, '', discordant, jointSuccesses + aWins, jointSuccesses + bWins);
   const lookIndex = crossing ? looks.indexOf(crossing.n) : -1;
   const boundary = design.policies[rule].rows[lookIndex];
@@ -79,7 +77,7 @@ export async function writeReplayReport(options, design, observed, pairs) {
   }
   let content;
   if (format === '.csv') {
-    const metadata = [['Conclusion', conclusion], ...runDetails, ['Alternative A win rate (%)', scaleDecimal(alternative, 2)],
+    const metadata = [...versions, ['Conclusion', conclusion], ...runDetails, ...scoring,
       ['Check every (disagreements)', stride], ['Final check (disagreements)', horizon],
       ['Scheduled checks reached', observed.rows.length], ['Scheduled checks planned', looks.length]];
     if (allowDuplicates) metadata.push(['Repeated case IDs allowed', true]);
@@ -88,7 +86,7 @@ export async function writeReplayReport(options, design, observed, pairs) {
     if (first) rows.unshift([...csvSnapshot(first), ...metadata.map(() => ''), crossing.aWins, boundary.lower, boundary.upper]);
     content = formatCsv([...csvHeadings, ...metadata.map(([name]) => name), ...crossingHeadings], rows);
   } else {
-    const plan = [...runDetails,
+    const plan = [...runDetails, ...versions, ...scoring,
       ['Planned checks', `Every ${stride} disagreements through ${horizon}, including the final check`],
       ['Checks observed in full file', `${observed.rows.length} of ${looks.length}`]];
     if (allowDuplicates) plan.push(['Repeated case IDs allowed', 'Yes']);

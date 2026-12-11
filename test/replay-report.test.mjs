@@ -55,19 +55,19 @@ test('Markdown report gives the stopping snapshot and the full batch separately'
   assert.ok(!report.includes(directory));
 });
 
-test('CSV report keeps explicit units and an unchanged quoted case ID, with run details once', t => {
+test('CSV report keeps explicit units, an unchanged quoted case ID, and version names next to results', t => {
   const { directory, args } = batch(t, prefix + endOfBatch);
   const output = join(directory, 'handoff.csv');
   const result = run(...args, ...names, '--rule', 'spending', '--report', output,
-    '--score-definition', 'Correct call at 80 µm');
+    '--score-definition', 'Correct call at 80 µm', '--alternative', '0.8');
   assert.equal(result.status, 0, result.stderr);
   const csv = readFileSync(output, 'utf8');
   assert.equal(csv.charCodeAt(0), 0xFEFF);
   const [header, first, full, end] = csv.slice(1).split('\r\n');
-  assert.equal(header, 'Summary,Parts or cases,Case ID at crossing,Disagreements,A successes,A success rate (%),B successes,B success rate (%),A minus B (percentage points),Conclusion,Crosslook version,Input file,Rule,A version,B version,Score of 1,False-positive target (%),Alternative A win rate (%),Check every (disagreements),Final check (disagreements),Scheduled checks reached,Scheduled checks planned,A wins at crossing,Lower crossing cutoff (A wins),Upper crossing cutoff (A wins)');
+  assert.equal(header, 'Summary,Parts or cases,Case ID at crossing,Disagreements,A successes,A success rate (%),B successes,B success rate (%),A minus B (percentage points),A version,B version,Conclusion,Crosslook version,Input file,Rule,Score of 1,False-positive target (%),Check every (disagreements),Final check (disagreements),Scheduled checks reached,Scheduled checks planned,A wins at crossing,Lower crossing cutoff (A wins),Upper crossing cutoff (A wins)');
   assert.equal(first, ['First crossing,12,"BRK-012, ""north"" | 0007",8,11,91.67,3,25.00,66.67',
-    ...Array(13).fill(''), '8,0,8'].join(','));
-  assert.equal(full, `Full file,15,,9,12,80.00,5,33.33,46.67,First crossing favors A at data pair 12.,${version},pairs.csv,Alpha spending,Vision v2.8,Vision v2.7,Correct call at 80 µm,5,60,4,12,2,3,,,`);
+    ...Array(12).fill(''), '8,0,8'].join(','));
+  assert.equal(full, `Full file,15,,9,12,80.00,5,33.33,46.67,Vision v2.8,Vision v2.7,First crossing favors A at data pair 12.,${version},pairs.csv,Alpha spending,Correct call at 80 µm,5,4,12,2,3,,,`);
   assert.equal(end, '');
 });
 
@@ -102,7 +102,7 @@ test('CSV report drops unused crossing fields and keeps an explicit duplicate ID
   assert.equal(result.status, 0, result.stderr);
   const [header, full] = readFileSync(output, 'utf8').slice(1).trimEnd().split('\r\n');
   const columns = header.split(',');
-  assert.equal(columns.length, 22);
+  assert.equal(columns.length, 21);
   assert.ok(!columns.includes('Case ID at crossing'));
   assert.ok(!columns.includes('A wins at crossing'));
   assert.ok(!columns.some(column => column.includes('crossing cutoff')));

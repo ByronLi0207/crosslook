@@ -47,6 +47,8 @@ cd crosslook
 
 The [usage guide](docs/guide.md) has full commands and example output.
 
+[Review vision errors by line and shift](docs/guide.md#review-vision-errors-by-line-and-shift) for a handoff with counts and part IDs.
+
 See [input formats](docs/guide.md#work-with-your-own-pairs) and [limits](docs/guide.md#rules-and-assumptions).
 
 ## Tests and reference

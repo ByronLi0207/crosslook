@@ -130,7 +130,7 @@ The first crossing was at check 2 of 3 planned. The full file reached all three 
 | First crossing | 30 | BRK-41030 | 10 | 27 (90.00%) | 17 (56.67%) | 33.33 |
 | Full file | 48 |  | 15 | 41 (85.42%) | 32 (66.67%) | 18.75 |
 
-Use `--report handoff.csv` for the same summary in a spreadsheet. The `Full file` row holds the run settings and includes cases after the first crossing. Columns with no values are omitted. Import numeric or date-like IDs as text to keep the original characters. Each run writes one new file.
+Use `--report handoff.csv` for the same summary in a spreadsheet. The `Full file` row includes cases after the first crossing and lists the A and B versions next to the result columns, followed by the run settings. Columns with no values are omitted. Import numeric or date-like IDs as text to keep the original characters. Each run writes one new file.
 
 For the archive, add the raw file name `vision-burr-inspection.csv`, the paired input checksum from `shasum -a 256 pairs.csv`, the Git SHA from `git rev-parse HEAD` in a clean checkout, and the replay command to `handoff.md`.
 
@@ -153,7 +153,22 @@ Use `--output quality-errors.md` with `--errors` for a Markdown table. Review th
 
 ## Review vision errors by line and shift
 
-From the repository root, run the grouped report on the [synthetic MES export](../examples/vision-mes-sample.csv). It contains 36 example parts from two presses and two shifts. Metrology is the reference. A reading of 80 µm or higher means reject. This example uses a 5% alpha-spending plan with a check every five disagreements through 15. Set the threshold, rule, and schedule before looking at the data.
+From the repository root, run the grouped report on the [synthetic MES export](../examples/vision-mes-sample.csv). It contains 36 example parts from two presses and two shifts. Metrology is the reference. A reading of 80 µm or higher means reject. For a monthly review, use `--grouped` with the mapping and threshold to get counts and the parts to review. Use `--a-name` and `--b-name` to label the camera versions.
+
+```sh
+node scripts/vision-pairs.mjs examples/vision-mes-sample.csv \
+  --mapping examples/vision-mes-columns.json --threshold-um 80 --grouped \
+  --a-name 'Vision v3.4' --b-name 'Vision v3.3' --output quality-counts.md
+```
+
+The Markdown report is titled `Vision inspection review`.
+
+```text
+Full file: A missed 2 of 12 rejects and falsely rejected 1 of 24 passes. B missed 3 of 12 rejects and falsely rejected 16 of 24 passes.
+Wrote quality-counts.md
+```
+
+Add `--rule`, `--horizon`, and `--stride` with both version labels to include a replay in the Markdown report. Alpha defaults to 0.05. The following plan checks every five disagreements through 15. Set the threshold, rule, and schedule before looking at the data.
 
 ```sh
 node scripts/vision-pairs.mjs examples/vision-mes-sample.csv \
@@ -176,7 +191,7 @@ The crossing part is `BRX-28013` from lot `LOT-2811-01`. The report gives full-f
 
 Missed rejects are out of metrology rejects. False rejects are out of metrology passes. Use the group counts with your release checks. The parts to review keep their original part, lot, and item IDs. The readings column shows metrology, A, and B in µm. For `BRX-28001`, `28.2 / 30.5 / 82.1` shows why B falsely rejected it.
 
-To open the tables in a spreadsheet, replace `--output quality.md` with `--output quality.csv`. The command writes the summary to `quality.csv` and, if there are errors, the parts to review to `quality-parts.csv`. When both files are written, both names must be unused. Import numeric or date-like IDs as text to keep the original characters. Use the Markdown report for the replay and run details.
+To open the tables in a spreadsheet, replace `--output quality.md` with `--output quality.csv`. The command writes the summary to `quality.csv` and, if there are errors, the parts to review to `quality-parts.csv`. When both files are written, both names must be unused. Import numeric or date-like IDs as text to keep the original characters. Share the Markdown report with the CSVs for the A and B versions, reject threshold, and any replay details.
 
 Copy the [column mapping](../examples/vision-mes-columns.json) for your own UTF-8 export. Set each value to the matching CSV header. The `reference`, `a`, and `b` columns must use µm. Use the number and date formats in [Archive a paired replay](#archive-a-paired-replay). Include `line` and `shift` for grouped reports, and add `lot` and `item` when the export has them. Reuse the mapping next month. Update the camera column names when they change, and set the version labels with `--a-name` and `--b-name`.
 

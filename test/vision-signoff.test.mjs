@@ -84,6 +84,22 @@ test('signoff Markdown puts the time-ordered crossing next to hand-counted error
   assert.deepEqual(readdirSync(paths.directory).sort(), ['columns.json', 'mes.csv', 'signoff.md']);
 });
 
+test('grouped Markdown without a plan reports only inspection counts and parts', t => {
+  const paths = files(t);
+  const output = join(paths.directory, 'review.md');
+  const result = run(paths, output, '--grouped', '--a-name', 'Vision v3.4', '--b-name', 'Vision v3.3');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.split(/\r?\n/)[0], 'Full file: A missed 2 of 6 rejects and falsely rejected 2 of 7 passes. B missed 5 of 6 rejects and falsely rejected 5 of 7 passes.');
+  const report = readFileSync(output, 'utf8');
+  assert.match(report, /^# Vision inspection review\n/);
+  assert.ok(report.includes('| A version | Vision v3.4 |'));
+  assert.ok(report.includes('| B version | Vision v3.3 |'));
+  assert.ok(report.includes('| Full file |  | 2 / 6 | 5 / 6 | 2 / 7 | 5 / 7 |'));
+  assert.ok(report.includes('| Press-07 | Night | 1 / 3 | 2 / 3 | 1 / 3 | 2 / 3 |'));
+  assert.ok(report.includes('| P-11 | Press-07 | Day | LOT-02 | ITEM-1 | Missed reject | A and B | 80 / 79 / 79 |'));
+  assert.doesNotMatch(report, /\| Rule \||False-positive target|Planned checks|Checks observed|crossing/i);
+});
+
 test('signoff CSV separates counts and denominators from parts with trace keys and readings', t => {
   const paths = files(t);
   const output = join(paths.directory, 'signoff.csv');
@@ -113,10 +129,10 @@ test('signoff CSV separates counts and denominators from parts with trace keys a
   assert.ok(detailRows.includes('P-11,Press-07,Day,LOT-02,ITEM-1,Missed reject,A and B,80 / 79 / 79'));
 });
 
-test('signoff CSV omits the parts file when there are no errors', t => {
+test('grouped CSV needs no version labels or replay plan and omits the parts file when there are no errors', t => {
   const paths = files(t, [headers, rows.at(-1)].join('\n'));
   const output = join(paths.directory, 'no-errors.csv');
-  const result = run(paths, output, ...signoff);
+  const result = run(paths, output, '--grouped');
   assert.equal(result.status, 0, result.stderr);
   assert.match(readFileSync(output, 'utf8'), /\r\nPress-08,Day,0,0,0,1,0,0\r\n$/);
   assert.deepEqual(readdirSync(paths.directory).sort(), ['columns.json', 'mes.csv', 'no-errors.csv']);
@@ -208,13 +224,15 @@ test('a MES mapping cannot reuse one measurement column for both versions', t =>
   assert.equal(existsSync(output), false);
 });
 
-test('grouped reports require an explicit plan and names and select one output mode', t => {
+test('grouped reports reject partial plans, invalid labels and conflicting output modes', t => {
   const paths = files(t);
   const output = join(paths.directory, 'signoff.csv');
   for (const [flags, diagnostic] of [
-    [['--grouped'], /needs --rule/],
+    [['--grouped', '--horizon', '12', ...signoff.slice(-4)], /needs --rule/],
+    [['--grouped', '--alpha', '0.01'], /needs --rule/],
     [signoff.slice(0, -2), /--b-name requires a nonblank version name/],
     [['--grouped', '--rule', 'spending', ...signoff.slice(-4)], /needs --horizon and --stride/],
+    [['--grouped', '--a-name', ' '], /--a-name requires a nonblank version name/],
     [['--errors'], /Use --grouped instead of --errors/],
   ]) {
     const result = run(paths, output, ...flags);

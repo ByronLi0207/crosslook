@@ -20,8 +20,10 @@ Score both versions against the metrology result. Measurements at or above the t
 The template uses A for v2.8 and B for v2.7.
 Use --errors with the template columns to write error counts and parts instead of paired scores.
 Use --mapping to name your time, part, reference, a, and b CSV headers in a JSON object.
-For a sign-off report use --grouped with line and shift columns and these options:
-  --a-name <name> --b-name <name> --rule <fixed|naive|spending|anytime> --horizon <n> --stride <n> [--alpha <decimal>]
+Use --grouped with line and shift columns for a review of error counts and parts.
+Use --a-name <name> and --b-name <name> to label the versions in Markdown.
+For a planned replay, give both version names and these options:
+  --rule <fixed|naive|spending|anytime> --horizon <n> --stride <n> [--alpha <decimal>]
 Add lot and item to the mapping to keep those keys. The false-positive target defaults to 0.05.
 With --grouped and a .csv output, errors go in a separate -parts.csv file.
 Choose a new .csv output path, or a new .md path with --errors or --grouped.`;
@@ -206,17 +208,21 @@ function qualityFile(parts, threshold, markdown) {
   return { content: spreadsheetCsv([header, ...summaryRows, ...partRows]), conclusion };
 }
 
-const PLAN_OPTIONS = ['rule', 'horizon', 'stride', 'alpha', 'a-name', 'b-name'];
+const PLAN_OPTIONS = ['rule', 'horizon', 'stride', 'alpha'];
+const VERSION_OPTIONS = ['a-name', 'b-name'];
 
-function signoffPlan(values) {
-  if (!Object.hasOwn(POLICY_LABELS, values.rule)) {
+function groupedPlan(values) {
+  const hasPlan = PLAN_OPTIONS.some(name => values[name] !== undefined);
+  if (hasPlan && !Object.hasOwn(POLICY_LABELS, values.rule)) {
     throw new Error(`--grouped needs --rule with one of ${Object.keys(POLICY_LABELS).join(', ')}.`);
   }
-  for (const name of ['a-name', 'b-name']) {
+  for (const name of VERSION_OPTIONS) {
+    if (!hasPlan && values[name] === undefined) continue;
     if (!values[name]?.trim() || /[\r\n]/.test(values[name])) {
       throw new Error(`--${name} requires a nonblank version name on one line.`);
     }
   }
+  if (!hasPlan) return null;
   if (values.horizon === undefined || values.stride === undefined) {
     throw new Error('--grouped needs --horizon and --stride. Use the check schedule chosen before reviewing outcomes.');
   }
@@ -239,7 +245,7 @@ function countErrors(totals, part) {
   }
 }
 
-async function signoffFile({ parts, pairs, threshold, input, mapping, values, design, markdown }) {
+async function groupedFile({ parts, threshold, input, mapping, values, design, markdown }) {
   const newTotals = () => ({ rejects: 0, aMissed: 0, bMissed: 0, passes: 0, aFalse: 0, bFalse: 0 });
   const full = newTotals();
   const groups = new Map();
@@ -258,14 +264,18 @@ async function signoffFile({ parts, pairs, threshold, input, mapping, values, de
   }
 
   const { rule, 'a-name': aName, 'b-name': bName } = values;
-  const { config: { alpha, stride, horizon }, looks } = design;
-  const observed = replay(pairs, design);
-  const crossing = observed.firstCrossings[rule];
-  const vision = crossing && (crossing.aWins * 2 > crossing.n ? 'A' : 'B');
-  const status = crossing ? `First crossing favors ${vision} at data pair ${crossing.pairIndex}.`
-    : `${noCrossingStatus(rule, observed.rows.length, observed.monitored === horizon)}.`;
-  const conclusion = `${POLICY_LABELS[rule]}: ${status} Full file: A missed ${full.aMissed} of ${full.rejects} rejects and falsely rejected ${full.aFalse} of ${full.passes} passes. `
+  const observed = design && replay(parts.map(part => [Number(part.aCorrect), Number(part.bCorrect), part.partId]), design);
+  const crossing = observed?.firstCrossings[rule];
+  let status = '';
+  if (crossing) {
+    const vision = crossing.aWins * 2 > crossing.n ? 'A' : 'B';
+    status = `First crossing favors ${vision} at data pair ${crossing.pairIndex}.`;
+  } else if (observed) {
+    status = `${noCrossingStatus(rule, observed.rows.length, observed.monitored === design.config.horizon)}.`;
+  }
+  const counts = `Full file: A missed ${full.aMissed} of ${full.rejects} rejects and falsely rejected ${full.aFalse} of ${full.passes} passes. `
     + `B missed ${full.bMissed} of ${full.rejects} rejects and falsely rejected ${full.bFalse} of ${full.passes} passes.`;
+  const conclusion = design ? `${POLICY_LABELS[rule]}: ${status} ${counts}` : counts;
 
   const line = ['Line', 'line'];
   const shift = ['Shift', 'shift'];
@@ -293,14 +303,21 @@ async function signoffFile({ parts, pairs, threshold, input, mapping, values, de
   const settings = [
     ['Input file', basename(input)],
     ...(mapping ? [['Column mapping', basename(mapping)]] : []),
-    ['Crosslook version', version], ['A version', aName.trim()], ['B version', bName.trim()],
+    ['Crosslook version', version],
+    ...(aName ? [['A version', aName.trim()]] : []),
+    ...(bName ? [['B version', bName.trim()]] : []),
     ['Reject threshold', `At or above ${threshold} µm (micrometers). Metrology sets the reference.`],
-    ['Rule', POLICY_LABELS[rule]], ['False-positive target (%)', scaleDecimal(alpha, 2)],
-    ['Planned checks', `Every ${stride} disagreements through ${horizon}, including the final check`],
-    ['Checks observed in full file', `${observed.rows.length} of ${looks.length}`],
   ];
+  if (design) {
+    const { config: { alpha, stride, horizon }, looks } = design;
+    settings.push(
+      ['Rule', POLICY_LABELS[rule]], ['False-positive target (%)', scaleDecimal(alpha, 2)],
+      ['Planned checks', `Every ${stride} disagreements through ${horizon}, including the final check`],
+      ['Checks observed in full file', `${observed.rows.length} of ${looks.length}`],
+    );
+  }
   const crossingPart = crossing && parts[crossing.pairIndex - 1];
-  const replayDetail = crossing ? `${status} Check ${looks.indexOf(crossing.n) + 1} of ${looks.length} planned. `
+  const replayDetail = crossing ? `${status} Check ${design.looks.indexOf(crossing.n) + 1} of ${design.looks.length} planned. `
     + `A won ${crossing.aWins} of ${crossing.n} disagreements at the crossing.` : status;
   const summary = markdownTable(['Line', 'Shift', 'A missed rejects', 'B missed rejects', 'A false rejects', 'B false rejects'],
     summaryRows.map(row => [row.line, row.shift, `${row.aMissed} / ${row.rejects}`, `${row.bMissed} / ${row.rejects}`,
@@ -309,7 +326,8 @@ async function signoffFile({ parts, pairs, threshold, input, mapping, values, de
     ? 'Readings are in reference, A, B order.\n\n'
       + table(markdownTable, errors, [...detailFields, ['Readings (µm)', 'readings']])
     : 'No parts to review.';
-  const content = ['# Vision inspection sign-off', markdownTable(['Run details', 'Value'], settings),
+  const title = design ? '# Vision inspection sign-off' : '# Vision inspection review';
+  const content = [title, markdownTable(['Run details', 'Value'], settings),
     replayDetail, crossingPart && table(markdownTable, [crossingPart], traceFields([crossingPart])), summary,
     'Missed rejects are out of reference rejects. False rejects are out of reference passes. A zero denominator means there were no reference parts of that type.',
     `## Parts to review\n\n${partsToReview}`].filter(Boolean).join('\n\n') + '\n';
@@ -354,7 +372,7 @@ async function main() {
   }
   const { grouped, errors, mapping } = values;
   if (errors && (grouped || mapping !== undefined)) throw new Error('Use --grouped instead of --errors for a mapped or grouped report.');
-  if (!grouped && PLAN_OPTIONS.some(name => values[name] !== undefined)) {
+  if (!grouped && [...PLAN_OPTIONS, ...VERSION_OPTIONS].some(name => values[name] !== undefined)) {
     throw new Error('Use --grouped with version names and replay settings.');
   }
   const extension = extname(values.output);
@@ -363,7 +381,7 @@ async function main() {
   if (suffix !== '.csv' && !markdown) throw new Error('Use a .csv output path, or a .md path with --errors or --grouped.');
   const input = positionals[0];
   const threshold = micrometers(values['threshold-um'], '--threshold-um');
-  const design = grouped ? signoffPlan(values) : null;
+  const design = grouped ? groupedPlan(values) : null;
   const required = grouped ? [...REQUIRED_COLUMNS, 'line', 'shift'] : REQUIRED_COLUMNS;
   const mapped = mapping !== undefined;
   const names = mapped ? await readMapping(mapping, required) : grouped ? { ...DEFAULT_COLUMNS, lot: 'lot' } : DEFAULT_COLUMNS;
@@ -382,8 +400,7 @@ async function main() {
   }
   let report;
   if (grouped) {
-    const pairs = parts.map(part => [Number(part.aCorrect), Number(part.bCorrect), part.partId]);
-    report = await signoffFile({ parts, pairs, threshold, input, mapping, values, design, markdown });
+    report = await groupedFile({ parts, threshold, input, mapping, values, design, markdown });
   } else if (errors) {
     report = qualityFile(parts, threshold, markdown);
   } else {
