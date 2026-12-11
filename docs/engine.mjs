@@ -495,9 +495,10 @@ function findPairColumn(role, requested, { fields: headers, fieldLines }, trimme
   return index;
 }
 
-export function formatPairColumns({ a, b, case_id: caseId }) {
+export function formatPairColumns({ a, b, case_id: caseId, reference }) {
   const outcomes = `A = ${JSON.stringify(a)}, B = ${JSON.stringify(b)}`;
-  return caseId === undefined ? outcomes : `${outcomes}, case ID = ${JSON.stringify(caseId)}`;
+  const columns = caseId === undefined ? outcomes : `${outcomes}, case ID = ${JSON.stringify(caseId)}`;
+  return reference === undefined ? columns : `${columns}, reference = ${JSON.stringify(reference)}`;
 }
 
 function findExactPairHeader(name, flag, { fields, fieldLines }) {
@@ -516,14 +517,19 @@ function findExactPairHeader(name, flag, { fields, fieldLines }) {
 }
 
 export function readPairsCsv(text, {
-  allowDuplicateCaseIds = false, columns = {}, groupBy, contextColumn, delimiter = 'comma', outcomeValues,
+  allowDuplicateCaseIds = false, columns = {}, groupBy, contextColumn, referenceColumn,
+  delimiter = 'comma', outcomeValues,
 } = {}) {
   if (typeof text !== 'string') throw new TypeError('CSV content must be text.');
   const separator = PAIR_DELIMITERS.get(delimiter);
   if (separator === undefined) {
     throw new RangeError('Use --delimiter comma, --delimiter semicolon, or --delimiter tab for paired CSV input.');
   }
-  const { scores, expected } = pairOutcomeEncoding(outcomeValues);
+  const useReference = referenceColumn !== undefined;
+  if (useReference && (outcomeValues?.success !== undefined || outcomeValues?.failure !== undefined)) {
+    throw new SyntaxError('Use --reference-column without --success-value or --failure-value.');
+  }
+  const encoding = useReference ? null : pairOutcomeEncoding(outcomeValues);
   let trimmed;
   const records = readPairRecords(text.replace(/^\uFEFF/, ''), (column, line) => new SyntaxError(
     `${pairFieldLocation(line, column, trimmed?.[column])}: malformed quoted field. Separate fields with ${delimiter}s, enclose fields containing ${delimiter}s or line breaks in double quotes, and double any quotes inside them.`
@@ -552,6 +558,11 @@ export function readPairsCsv(text, {
     }
   }
 
+  const referenceIndex = findExactPairHeader(referenceColumn, '--reference-column', header);
+  if (useReference && selected.some(({ index }) => index === referenceIndex)) {
+    const location = pairFieldLocation(headerLines[referenceIndex], referenceIndex, referenceColumn);
+    throw new SyntaxError(`${location}: Choose a reference column distinct from A, B, and case ID.`);
+  }
   const groupColumn = findExactPairHeader(groupBy, '--group-csv', header);
   const contextIndex = findExactPairHeader(contextColumn, '--context-column', header);
   const groups = groupColumn === -1 ? undefined : [];
@@ -572,10 +583,23 @@ export function readPairsCsv(text, {
       const location = pairFieldLocation(fieldLines[headers.length], headers.length);
       throw new SyntaxError(`${location}: extra field. Match the number of fields in the header. Quote values containing ${delimiter}s or remove surplus fields.`);
     }
+    const reference = values[referenceIndex];
+    if (useReference && !reference.trim()) {
+      const location = pairFieldLocation(fieldLines[referenceIndex], referenceIndex, referenceColumn);
+      throw new SyntaxError(`${location}: missing reference value. Enter the reviewed value.`);
+    }
     const pair = outcomeColumns.map(column => {
-      const value = scores.get(outcomeKey(values[column]));
+      const outcome = values[column];
+      if (useReference) {
+        if (!outcome.trim()) {
+          const location = pairFieldLocation(fieldLines[column], column, trimmed[column]);
+          throw new SyntaxError(`${location}: missing outcome value. Enter the recorded value.`);
+        }
+        return Number(outcome === reference);
+      }
+      const value = encoding.scores.get(outcomeKey(outcome));
       if (value === undefined) {
-        throw new SyntaxError(`${pairFieldLocation(fieldLines[column], column, trimmed[column])}: expected ${expected}. Check the original outcome.`);
+        throw new SyntaxError(`${pairFieldLocation(fieldLines[column], column, trimmed[column])}: expected ${encoding.expected}. Check the original outcome.`);
       }
       return value;
     });
@@ -609,6 +633,7 @@ export function readPairsCsv(text, {
     return [role, trimmed.indexOf(name) === trimmed.lastIndexOf(name) ? name : headers[index]];
   });
   const input = { pairs, columns: Object.fromEntries(inputColumns) };
+  if (useReference) input.columns.reference = referenceColumn;
   if (groups) input.groups = groups;
   if (context) input.context = context;
   return input;

@@ -25,6 +25,8 @@ const help = `Usage: crosslook [options]
   --a-column <name>   Use this exact header for outcome A. Requires --pairs.
   --b-column <name>   Use this exact header for outcome B. Requires --pairs.
   --id-column <name>  Use this exact header for case IDs. Requires --pairs.
+  --reference-column <name>  Score A and B by exact match to this source column on each row.
+                      Requires --pairs. Use without custom outcome labels.
   --success-value <text>  Use this custom success label in both outcome columns.
   --failure-value <text>  Use this custom failure label in both outcome columns.
                       Supply both custom labels with --pairs. They replace the default values.
@@ -115,6 +117,7 @@ async function readPairInput(values) {
     return readPairsCsv(csv, {
       allowDuplicateCaseIds: values['allow-duplicate-case-ids'],
       columns: { a: values['a-column'], b: values['b-column'], case_id: values['id-column'] },
+      referenceColumn: values['reference-column'],
       groupBy: values['group-csv'],
       contextColumn: values['context-column'],
       delimiter: values.delimiter,
@@ -321,6 +324,7 @@ async function main() {
       'a-column': { type: 'string' },
       'b-column': { type: 'string' },
       'id-column': { type: 'string' },
+      'reference-column': { type: 'string' },
       'success-value': { type: 'string' },
       'failure-value': { type: 'string' },
       'allow-duplicate-case-ids': { type: 'boolean' },
@@ -373,7 +377,7 @@ async function main() {
   if (values['allow-duplicate-case-ids'] && values.pairs === undefined) {
     throw new Error('--allow-duplicate-case-ids requires --pairs FILE.');
   }
-  const mappingFlag = ['a-column', 'b-column', 'id-column', 'delimiter', 'success-value', 'failure-value']
+  const mappingFlag = ['a-column', 'b-column', 'id-column', 'reference-column', 'delimiter', 'success-value', 'failure-value']
     .find(flag => values[flag] !== undefined);
   if (mappingFlag && values.pairs === undefined) throw new Error(`--${mappingFlag} requires --pairs FILE.`);
   const report = reportOptions(values);

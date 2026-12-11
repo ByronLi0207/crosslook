@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -295,6 +295,26 @@ test('CLI custom outcomes reject canonically equivalent success and failure labe
   assert.equal(result.status, 1, result.stdout);
   assert.equal(result.stdout, '');
   assert.match(result.stderr, /must be different/);
+});
+
+test('CLI scores each return disposition against its reviewed row', t => {
+  const input = sampleFile(t, '\uFEFFcase_id,v1_correct,v2_correct,a,b,Reviewed Disposition, Reviewed Disposition \r\n'
+    + '0001,1,0,RS,RS,RS,SC\r\n0002,1,0,SC,RF,RF,SC\r\n'
+    + '0003,0,1,SC,RF,SC,RF\r\n0004,1,1,RF,RV,SC,RF\r\n');
+  const flags = ['--pairs', input, '--reference-column', 'Reviewed Disposition'];
+  const failures = run(...flags, '--failures-csv', '--context-column', 'Reviewed Disposition');
+  assert.equal(failures.status, 0, failures.stderr);
+  assert.match(failures.stderr, /A = "a", B = "b", case ID = "case_id", reference = "Reviewed Disposition"/);
+  assert.equal(failures.stdout, '\uFEFFdata_pair_index,a,b,case_id,context\r\n'
+    + '2,0,1,0002,RF\r\n3,1,0,0003,SC\r\n4,0,0,0004,SC\r\n');
+
+  const reportPath = input + '.md';
+  const report = run(...flags, '--report', reportPath, '--rule', 'spending', '--a-name', 'Current', '--b-name', 'Pilot');
+  assert.equal(report.status, 0, report.stderr);
+  const body = readFileSync(reportPath, 'utf8');
+  assert.match(body, /\| Input columns \| .*reference = "Reviewed Disposition"/);
+  assert.match(body, /\| Score of 1 \| Exact match to the value in "Reviewed Disposition" on the same row \|/);
+  assert.match(body, /\| Full file \| 4 \| 2 \| 2 \(50\.00%\) \| 2 \(50\.00%\) \| 0\.00 \|/);
 });
 
 test('CLI grouping handles a single BOM/CRLF pair with exact headers and a quoted label', t => {

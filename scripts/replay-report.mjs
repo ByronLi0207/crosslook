@@ -21,7 +21,9 @@ export function reportOptions(values) {
   if (aName === undefined || bName === undefined) {
     throw new Error('--report requires both --a-name and --b-name. Give each system a name or version.');
   }
-  const scoreDefinition = score ?? 'Success as coded in the input';
+  const reference = values['reference-column'];
+  const scoreDefinition = score ?? (reference === undefined ? 'Success as coded in the input'
+    : `Exact match to the value in ${JSON.stringify(reference)} on the same row`);
   for (const [flag, value] of [['--a-name', aName], ['--b-name', bName], ['--score-definition', scoreDefinition]]) {
     if (!value?.trim() || /[\r\n]/.test(value)) throw new Error(`${flag} requires nonblank text on one line.`);
   }

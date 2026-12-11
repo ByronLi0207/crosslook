@@ -438,6 +438,25 @@ data_pair_index,a,b,case_id
 2,0,1,00461
 ```
 
+When your paired CLI export has reviewed values such as a return disposition code, use `--reference-column HEADER` with the exact reviewed column header to score each system against that value on the same row. All three values must be nonblank, matches are case- and whitespace-sensitive, and this mode uses its own scoring in place of custom success and failure labels.
+
+```sh
+(
+  returns_csv=$(mktemp) || exit 1
+  trap 'rm -f "$returns_csv"' EXIT
+  printf 'Return Line ID,Current Disposition,Pilot Disposition,Reviewed Disposition\n0001,RS,RS,RS\n0002,SC,RF,RF\n0003,RF,RV,SC\n' > "$returns_csv"
+  node scripts/demo.mjs --pairs "$returns_csv" --id-column 'Return Line ID' \
+    --a-column 'Current Disposition' --b-column 'Pilot Disposition' \
+    --reference-column 'Reviewed Disposition' --failures-csv --context-column 'Reviewed Disposition'
+)
+```
+
+```csv
+data_pair_index,a,b,case_id,context
+2,0,1,0002,RF
+3,0,0,0003,SC
+```
+
 For cumulative arm counts, see [Simulate an unpaired A/B plan](#simulate-an-unpaired-ab-plan).
 
 For a semicolon-separated paired export, pass `--delimiter semicolon` and quote fields containing semicolons or line breaks. Use the same outcome values as for comma-delimited input. The CSV exports use commas.
