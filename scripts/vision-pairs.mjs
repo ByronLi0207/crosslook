@@ -14,6 +14,11 @@ const DEFAULT_COLUMNS = {
   time: 'qa_completed_utc', part: 'serial_no', reference: 'metrology_burr_um', b: 'vision_v27_burr_um', a: 'vision_v28_burr_um',
   line: 'line', shift: 'shift', item: 'sku',
 };
+const ORDER_KEYS = ['production_date', 'line', 'shift', 'lot'];
+const ORDER_HEADERS = {
+  production_date: ['production_date'], line: ['line', 'press_id'], shift: ['shift', 'production_shift'],
+  lot: ['work_order', 'work_order_lot', 'lot'], quantity: ['planned_parts', 'planned_quantity'],
+};
 const NUMBER = /^\+?(?:(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d*)?|\.\d+)$/;
 const HELP = `Usage: node scripts/vision-pairs.mjs <inspection.csv> --threshold-um <value> --output <file> [--mapping <columns.json>]
 
@@ -28,6 +33,8 @@ To check A by line and shift in that file, give all three limits:
   --max-missed-reject-pct <0-100> --max-false-reject-pct <0-100> --min-reference-parts <n>
 Add --scheduled-shifts <file.csv> with Line and Shift columns to check for missing exports.
 With a handoff .csv output, add --split-csv for separate summary, parts, and run files.
+Use --work-orders <file.csv> with the three limits to check receipts by production date, line, shift, and work order.
+Map production_date and lot in the MES export. Write one .md or .csv report without --scheduled-shifts or --split-csv.
 For a planned replay, give both version names and these options:
   --rule <fixed|naive|spending|anytime> --horizon <n> --stride <n> [--alpha <decimal>]
 Add lot and item to the mapping to keep those keys. The false-positive target defaults to 0.05.
@@ -47,8 +54,8 @@ async function readMapping(path, required) {
     }
     const seen = new Set();
     for (const [key, value] of Object.entries(columns)) {
-      if (!Object.hasOwn(DEFAULT_COLUMNS, key) && key !== 'lot') {
-        throw new Error(`Unknown field ${JSON.stringify(key)}. Use time, part, reference, a, b, line, shift, lot, or item.`);
+      if (!Object.hasOwn(DEFAULT_COLUMNS, key) && !ORDER_KEYS.includes(key)) {
+        throw new Error(`Unknown field ${JSON.stringify(key)}. Use time, part, reference, a, b, line, shift, lot, item, or production_date.`);
       }
       if (typeof value !== 'string' || !value.trim() || /[\r\n]/.test(value)) {
         throw new Error(`Set ${key} to a nonblank CSV header name on one line.`);
@@ -90,6 +97,74 @@ async function readCsvFile(path, parse) {
 
 function groupKey(line, shift) {
   return JSON.stringify([line, shift]);
+}
+
+function orderKey({ orderDate, line, shift, lot }) {
+  return JSON.stringify([orderDate, line, shift, lot]);
+}
+
+function readOrderKeys(fields, columns, location) {
+  const [productionDate, line, shift, lot] = ORDER_KEYS.map(key => {
+    const column = columns[key];
+    if (!fields[column].trim()) {
+      const label = key === 'lot' ? 'work order' : key.replace('_', ' ');
+      throw new Error(`${location(column)}: missing ${label}. Enter the original ${label}.`);
+    }
+    return fields[column];
+  });
+  const date = /^(?:(\d{4})([-/])(\d{1,2})\2(\d{1,2})|(\d{1,2})\/(\d{1,2})\/(\d{4}))$/.exec(productionDate.trim());
+  if (date) {
+    const [, year, , month, day, usMonth, usDay, usYear] = date;
+    const orderDate = `${year ?? usYear}-${(month ?? usMonth).padStart(2, '0')}-${(day ?? usDay).padStart(2, '0')}`;
+    const calendar = new Date(`${orderDate}T00:00:00Z`);
+    if (Number.isFinite(+calendar) && calendar.toISOString().startsWith(orderDate)) {
+      return { productionDate, orderDate, line, shift, lot };
+    }
+  }
+  throw new Error(`${location(columns.production_date)}: invalid production date. Use YYYY-MM-DD, YYYY/MM/DD, or M/D/YYYY without a time.`);
+}
+
+function readWorkOrders(csv) {
+  const lines = csv.split(/\r\n|\r|\n/);
+  const headerIndex = lines.findIndex(line => line.trim());
+  if (headerIndex === -1) throw new Error('Line 1, column 1: add the work order header and at least one planned work order.');
+  const headerLocation = column => `Line ${headerIndex + 1}, column ${column + 1}`;
+  const headers = readFields(lines[headerIndex], headerLocation).map(headerKey);
+  const columns = Object.fromEntries(Object.entries(ORDER_HEADERS).map(([key, aliases]) => {
+    const column = headers.findIndex(name => aliases.includes(name));
+    if (column === -1 && key !== 'quantity') {
+      throw new Error(`${headerLocation(headers.length)}: missing required header. Add the ${aliases[0].replace('_', ' ')} column.`);
+    }
+    const duplicate = headers.findIndex((name, index) => index > column && aliases.includes(name));
+    if (duplicate !== -1) {
+      throw new Error(`${headerLocation(duplicate)} (${headers[duplicate]}): duplicate header. Keep one ${aliases[0].replace('_', ' ')} column.`);
+    }
+    return [key, column];
+  }));
+  const orders = new Map();
+  for (let index = headerIndex + 1; index < lines.length; index++) {
+    if (!lines[index].trim()) continue;
+    const location = column => `Line ${index + 1}, column ${column + 1}${headers[column] ? ` (${headers[column]})` : ''}`;
+    const fields = readFields(lines[index], location);
+    if (fields.length < headers.length) {
+      throw new Error(`${location(fields.length)}: missing field. Separate every field with commas, even if the planned quantity is blank.`);
+    }
+    if (fields.length > headers.length) throw new Error(`${location(headers.length)}: extra field. Quote text or numbers with commas.`);
+    if (orders.size === MAX_PAIRS) throw new Error(`${location(0)}: use at most ${MAX_PAIRS} planned work orders.`);
+    const keys = readOrderKeys(fields, columns, location);
+    const key = orderKey(keys);
+    if (orders.has(key)) {
+      throw new Error(`${location(columns.lot)}: duplicate planned work order (first seen on line ${orders.get(key).sourceLine}). Keep one row per production date, line, shift, and work order.`);
+    }
+    const quantity = fields[columns.quantity]?.trim();
+    const planned = quantity ? Number(quantity.replaceAll(',', '')) : undefined;
+    if (quantity && (!/^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(quantity) || !Number.isSafeInteger(planned) || planned < 1)) {
+      throw new Error(`${location(columns.quantity)}: enter a positive whole number of parts or leave the quantity blank. Quote numbers with thousands separators.`);
+    }
+    orders.set(key, { ...keys, planned, sourceLine: index + 1 });
+  }
+  if (!orders.size) throw new Error(`Line ${headerIndex + 2}, column 1: add at least one planned work order.`);
+  return orders;
 }
 
 function readScheduledShifts(csv) {
@@ -169,7 +244,7 @@ function readTime(field, location) {
   return { epochMs, nanoseconds: Number(fraction.padEnd(9, '0')), utcTime };
 }
 
-function readInspections(csv, threshold, { names, required, mapped, grouped, allowEmpty }) {
+function readInspections(csv, threshold, { names, required, mapped, grouped, allowEmpty, workOrders }) {
   const lines = csv.split(/\r\n|\r|\n/);
   const headerIndex = lines.findIndex(line => line.trim());
   if (headerIndex === -1) throw new Error('Line 1, column 1: add the inspection CSV header and at least one part.');
@@ -211,19 +286,23 @@ function readInspections(csv, threshold, { names, required, mapped, grouped, all
       throw new Error(`${partLocation}: duplicate part ID ${JSON.stringify(partId)} (first seen on line ${partLines.get(partId)}). Keep one inspection per part.`);
     }
     partLines.set(partId, line);
-    if (grouped) {
+    if (grouped && !workOrders) {
       for (const key of ['line', 'shift']) {
         const column = columns[key];
         if (!fields[column].trim()) throw new Error(`${location(column)}: missing ${key}. Enter the original ${key}.`);
       }
     }
-    const time = readTime(fields[columns.time], location(columns.time));
+    const order = workOrders && readOrderKeys(fields, columns, location);
+    const time = columns.time >= 0
+      ? readTime(fields[columns.time], location(columns.time))
+      : readTime(order.orderDate, location(columns.production_date));
     const [reference, b, a] = ['reference', 'b', 'a'].map(key => micrometers(fields[columns[key]], location(columns[key])));
     const reject = reachesThreshold(reference, threshold);
     parts.push({
       ...time, partId, reference, a, b, reject,
       aCorrect: reachesThreshold(a, threshold) === reject, bCorrect: reachesThreshold(b, threshold) === reject,
       line: fields[columns.line], shift: fields[columns.shift], sku: fields[columns.item], lot: fields[columns.lot],
+      ...order,
     });
   }
   if (!parts.length && !allowEmpty) throw new Error(`Line ${headerIndex + 2}, column 1: add at least one inspected part.`);
@@ -374,7 +453,48 @@ function countErrors(totals, part) {
   }
 }
 
-async function groupedFile({ parts, threshold, input, mapping, values, design, markdown, handoff, schedule }) {
+function reconcileWorkOrders(orders, parts) {
+  const receipts = new Map();
+  for (const part of parts) {
+    const key = orderKey(part);
+    if (!receipts.has(key)) {
+      const { productionDate, line, shift, lot } = part;
+      receipts.set(key, { productionDate, line, shift, lot, received: 0 });
+    }
+    receipts.get(key).received++;
+  }
+  const rows = [];
+  let receivedOrders = 0;
+  let quantifiedOrders = 0;
+  let plannedParts = 0n;
+  let matchedParts = 0;
+  for (const [key, order] of orders) {
+    const received = receipts.get(key)?.received ?? 0;
+    if (received) receivedOrders++;
+    if (order.planned !== undefined) {
+      quantifiedOrders++;
+      plannedParts += BigInt(order.planned);
+      matchedParts += Math.min(received, order.planned);
+    }
+    let finding = received ? undefined : 'Missing work order';
+    if (received && order.planned !== undefined && received !== order.planned) {
+      finding = received < order.planned ? 'Short receipt' : 'Above planned quantity';
+    }
+    if (finding) rows.push({ ...order, finding, received });
+  }
+  for (const [key, receipt] of receipts) {
+    if (!orders.has(key)) rows.push({ ...receipt, finding: 'Unplanned work order' });
+  }
+  let coverage = `Received ${receivedOrders} of ${orders.size} planned work orders.`;
+  if (quantifiedOrders) {
+    const scope = quantifiedOrders < orders.size
+      ? ` across ${quantifiedOrders} of ${orders.size} work orders with quantities` : '';
+    coverage += ` Matched ${matchedParts} of ${plannedParts} planned parts${scope}.`;
+  }
+  return { rows, coverage };
+}
+
+async function groupedFile({ parts, threshold, input, mapping, values, design, markdown, handoff, schedule, workOrders }) {
   const newTotals = () => ({ rejects: 0, aMissed: 0, bMissed: 0, passes: 0, aFalse: 0, bFalse: 0 });
   const full = newTotals();
   const groups = new Map();
@@ -405,6 +525,7 @@ async function groupedFile({ parts, threshold, input, mapping, values, design, m
   const counts = `Full file: A missed ${full.aMissed} of ${full.rejects} rejects and falsely rejected ${full.aFalse} of ${full.passes} passes. `
     + `B missed ${full.bMissed} of ${full.rejects} rejects and falsely rejected ${full.bFalse} of ${full.passes} passes.`;
   const limits = handoff?.limits;
+  const orderCheck = workOrders && reconcileWorkOrders(workOrders.data, parts);
   let groupRows = [...groups.values()];
   let decision;
   const coverageSettings = [];
@@ -449,17 +570,30 @@ async function groupedFile({ parts, threshold, input, mapping, values, design, m
       row.limitCheck = checkLimits(row, limits);
       if (row.limitCheck !== 'Within limits') flagged++;
     }
-    decision = flagged
-      ? `Hold for review: ${flagged} of ${groups.size} line and shift groups flagged.`
-      : `Within limits: all ${groups.size} line and shift groups meet A's limits and sample minimum.`;
+    const passingGroups = `${groups.size} line and shift groups meet A's limits and sample minimum.`;
+    const flaggedGroups = `${flagged} of ${groups.size} line and shift groups flagged.`;
+    const finding = orderCheck?.rows.length;
+    if (finding) {
+      const orders = finding === 1 ? '1 work order needs' : `${finding} work orders need`;
+      let limitFinding = flagged ? flaggedGroups : `All ${passingGroups}`;
+      if (!groups.size) limitFinding = 'No line and shift groups received.';
+      decision = `Hold for review: ${orders} review. ${limitFinding}`;
+    } else {
+      decision = flagged ? `Hold for review: ${flaggedGroups}` : `Within limits: all ${passingGroups}`;
+    }
+    if (orderCheck) {
+      decision += ` ${orderCheck.coverage}`;
+      coverageSettings.push(['Work orders file', basename(workOrders.path)], ['Work orders SHA-256', workOrders.sha256]);
+    }
   }
   const conclusion = [decision, design && `${POLICY_LABELS[rule]}: ${status}`, counts].filter(Boolean).join(' ');
 
   const line = ['Line', 'line'];
   const shift = ['Shift', 'shift'];
-  const keys = [['Part ID', 'partId'], line, shift, ['Lot', 'lot'], ['Item', 'sku']];
+  const dateField = ['Production date', 'productionDate'];
+  const keys = [['Part ID', 'partId'], ...(orderCheck ? [dateField] : []), line, shift, ['Lot', 'lot'], ['Item', 'sku']];
   const errorFields = [['Error', 'result'], ['Vision', 'vision']];
-  const summaryRows = [{ line: 'Full file', ...full }, ...groupRows];
+  const summaryRows = orderCheck ? groupRows : [{ line: 'Full file', ...full }, ...groupRows];
   const table = (render, rows, fields) => {
     const headings = fields.map(([label]) => label);
     const values = rows.map(row => fields.map(([, key]) => row[key]));
@@ -472,6 +606,10 @@ async function groupedFile({ parts, threshold, input, mapping, values, design, m
     ['Reference passes', 'passes'], ['A false rejects', 'aFalse'], ['B false rejects', 'bFalse']];
   const limitField = ['A limit check', 'limitCheck'];
   if (limits) summaryFields.push(limitField);
+  const orderFields = [dateField, line, shift, ['Work order', 'lot'], ['Finding', 'finding']];
+  if (orderCheck?.rows.some(row => row.planned !== undefined)) orderFields.push(['Planned parts', 'planned']);
+  orderFields.push(['Received parts', 'received']);
+  const noOrderFindings = 'No work orders to review.';
   const csvTable = (headings, rows) => spreadsheetCsv([headings, ...rows]);
   if (!markdown && !handoff) {
     const content = table(csvTable, summaryRows, summaryFields);
@@ -489,7 +627,8 @@ async function groupedFile({ parts, threshold, input, mapping, values, design, m
     ...(handoff ? [['Code SHA-256', await codeHash()]] : []),
     ...(aName ? [['A version', aName.trim()]] : []),
     ...(bName ? [['B version', bName.trim()]] : []),
-    ['Reject threshold', `At or above ${threshold} µm (micrometers). Metrology sets the reference.`],
+    ['Reject threshold', `At or above ${threshold} µm (micrometers). Metrology sets the reference.`
+      + (orderCheck ? ' All readings and distances use µm.' : '')],
     ...coverageSettings,
   ];
   if (limits) {
@@ -538,7 +677,12 @@ async function groupedFile({ parts, threshold, input, mapping, values, design, m
     if (crossingPart) {
       for (const [label, key] of traceFields([crossingPart])) rows.push([`Crossing ${label.toLowerCase()}`, crossingPart[key]]);
     }
-    rows.push([], ...table(csvRows, summaryRows, summaryFields));
+    if (orderCheck) {
+      rows.push(['Vision counts', counts], [], ['Work orders to review']);
+      if (orderCheck.rows.length) rows.push(...table(csvRows, orderCheck.rows, orderFields));
+      else rows.push([noOrderFindings]);
+    }
+    if (summaryRows.length) rows.push([], ...table(csvRows, summaryRows, summaryFields));
     if (errors.length) {
       const readings = [['Reference reading', 'reference'], ['A reading', 'a'], ['B reading', 'b'],
         ['Reference distance to threshold', 'distance']];
@@ -553,11 +697,14 @@ async function groupedFile({ parts, threshold, input, mapping, values, design, m
       `${row.aFalse} / ${row.passes}`, `${row.bFalse} / ${row.passes}`, ...(limits ? [row.limitCheck] : [])]));
   const partsToReview = errors.length
     ? 'Readings are in reference, A, B order.\n\n'
-      + table(markdownTable, errors, [...detailFields, ['Readings (µm)', 'readings']])
+      + table(markdownTable, errors, [...detailFields, [orderCheck ? 'Readings' : 'Readings (µm)', 'readings']])
     : 'No parts to review.';
   const title = design ? '# Vision inspection sign-off' : '# Vision inspection review';
-  const content = [title, decision, markdownTable(['Run details', 'Value'], settings),
-    replayDetail, crossingTrace, summary,
+  const ordersToReview = orderCheck && `## Work orders to review\n\n${orderCheck.rows.length
+    ? table(markdownTable, orderCheck.rows, orderFields) : noOrderFindings}`;
+  const visionSummary = orderCheck && summaryRows.length ? `## Vision errors by line and shift\n\n${summary}` : summary;
+  const content = [title, decision, orderCheck && counts, markdownTable(['Run details', 'Value'], settings), ordersToReview,
+    replayDetail, crossingTrace, summaryRows.length && visionSummary,
     'Missed rejects are out of reference rejects. False rejects are out of reference passes. A zero denominator means there were no reference parts of that type.',
     `## Parts to review\n\n${partsToReview}`].filter(Boolean).join('\n\n') + '\n';
   return { content, conclusion };
@@ -593,7 +740,7 @@ async function main() {
     'a-name': { type: 'string' }, 'b-name': { type: 'string' },
     handoff: { type: 'boolean' }, 'max-missed-reject-pct': { type: 'string' },
     'max-false-reject-pct': { type: 'string' }, 'min-reference-parts': { type: 'string' },
-    'scheduled-shifts': { type: 'string' }, 'split-csv': { type: 'boolean' },
+    'scheduled-shifts': { type: 'string' }, 'work-orders': { type: 'string' }, 'split-csv': { type: 'boolean' },
   } });
   if (values.help) {
     console.log(HELP);
@@ -618,6 +765,15 @@ async function main() {
   const threshold = micrometers(values['threshold-um'], '--threshold-um');
   const limits = monthlyLimits(values);
   const schedulePath = values['scheduled-shifts'];
+  const ordersPath = values['work-orders'];
+  if (ordersPath !== undefined) {
+    if (!grouped || !limits) {
+      throw new Error(`Use --work-orders with --grouped and all three monthly limits: ${LIMIT_OPTIONS.map(name => `--${name}`).join(', ')}.`);
+    }
+    if (schedulePath !== undefined || values['split-csv']) {
+      throw new Error('Use --work-orders without --scheduled-shifts or --split-csv. The work order list sets the plan. Choose one .md or .csv output.');
+    }
+  }
   if (schedulePath !== undefined && !limits) {
     throw new Error(`Use --scheduled-shifts with --grouped and all three monthly limits: ${LIMIT_OPTIONS.map(name => `--${name}`).join(', ')}.`);
   }
@@ -627,20 +783,26 @@ async function main() {
   }
   const design = grouped ? groupedPlan(values, handoff) : null;
   const required = grouped ? [...REQUIRED_COLUMNS, 'line', 'shift'] : REQUIRED_COLUMNS;
+  if (ordersPath !== undefined) {
+    if (!design) required.splice(required.indexOf('time'), 1);
+    required.push('production_date', 'lot');
+  }
   const mapped = mapping !== undefined;
   const { names, sha256: mappingSha } = mapped ? await readMapping(mapping, required)
-    : { names: grouped ? { ...DEFAULT_COLUMNS, lot: 'lot' } : DEFAULT_COLUMNS };
+    : { names: grouped ? { ...DEFAULT_COLUMNS, lot: 'lot', ...(ordersPath !== undefined && { production_date: 'production_date' }) } : DEFAULT_COLUMNS };
   const schedule = schedulePath === undefined ? null
     : { path: schedulePath, ...await readCsvFile(schedulePath, readScheduledShifts) };
+  const workOrders = ordersPath === undefined ? null
+    : { path: ordersPath, ...await readCsvFile(ordersPath, readWorkOrders) };
   const { data: parts, sha256: inputSha } = await readCsvFile(input, csv => readInspections(csv, threshold,
-    { names, required, mapped, grouped, allowEmpty: Boolean(schedule) }));
+    { names, required, mapped, grouped, allowEmpty: Boolean(schedule || workOrders), workOrders: Boolean(workOrders) }));
   if (handoff) {
     handoff.inputSha = inputSha;
     handoff.mappingSha = mappingSha;
   }
   let report;
   if (grouped) {
-    report = await groupedFile({ parts, threshold, input, mapping, values, design, markdown, handoff, schedule });
+    report = await groupedFile({ parts, threshold, input, mapping, values, design, markdown, handoff, schedule, workOrders });
   } else if (errors) {
     report = qualityFile(parts, threshold, markdown);
   } else {

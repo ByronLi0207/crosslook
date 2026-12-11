@@ -47,7 +47,7 @@ cd crosslook
 
 The [usage guide](docs/guide.md) has full commands and example output.
 
-[Review vision errors by line and shift](docs/guide.md#review-vision-errors-by-line-and-shift) for a handoff with counts and part IDs, [check monthly limits](docs/guide.md#check-monthly-vision-limits), or [check coverage against the shift schedule](docs/guide.md#check-coverage-against-the-shift-schedule).
+[Review vision errors by line and shift](docs/guide.md#review-vision-errors-by-line-and-shift) for a handoff with counts and part IDs, [check monthly limits](docs/guide.md#check-monthly-vision-limits), [check coverage against the shift schedule](docs/guide.md#check-coverage-against-the-shift-schedule), or [reconcile work orders](docs/guide.md#reconcile-work-orders-by-production-date).
 
 See [input formats](docs/guide.md#work-with-your-own-pairs) and [limits](docs/guide.md#rules-and-assumptions).
 

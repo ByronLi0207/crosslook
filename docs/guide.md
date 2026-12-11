@@ -281,6 +281,45 @@ SYN-00101,PR12,Day,SYN-LOT-PR12-D-01,SYN-BRKT-0120,Missed reject,FW-3.8.2,80.2,7
 
 `release-run.md` gives the decision, coverage, file names and checksums, version labels, and settings. Keep it with the two CSVs. Use new output names for each run.
 
+### Reconcile work orders by production date
+
+Compare a local MES export with a local work order list before signing off on a camera change. The [synthetic MES export](../examples/vision-weekly-mes.csv) contains 792 inspections across three production days. The [synthetic plan](../examples/vision-weekly-orders.csv) calls for 864 parts across 12 work orders. Run this command from the repository root with the [example column mapping](../examples/vision-weekly-columns.json).
+
+```sh
+node scripts/vision-pairs.mjs examples/vision-weekly-mes.csv \
+  --mapping examples/vision-weekly-columns.json --work-orders examples/vision-weekly-orders.csv \
+  --threshold-um 80 --grouped --a-name FW-3.9.1 --b-name FW-3.6.7 \
+  --max-missed-reject-pct 5 --max-false-reject-pct 2 --min-reference-parts 30 \
+  --output weekly.md
+```
+
+```text
+Hold for review: 1 work order needs review. All 4 line and shift groups meet A's limits and sample minimum. Received 11 of 12 planned work orders. Matched 792 of 864 planned parts. Full file: A missed 7 of 198 rejects and falsely rejected 11 of 594 passes. B missed 22 of 198 rejects and falsely rejected 77 of 594 passes.
+Wrote weekly.md
+```
+
+| Production date | Line | Shift | Work order | Finding | Planned parts | Received parts |
+| --- | --- | --- | --- | --- | --- | --- |
+| 12/8/2026 | P22 | Night | SB-08-P22-N | Missing work order | 72 | 0 |
+
+Use these columns in your work order CSV.
+
+| Field | Accepted headers |
+| --- | --- |
+| Production date | `Production_Date` or `Production date` |
+| Line | `Press_ID` or `Line` |
+| Shift | `Production_Shift` or `Shift` |
+| Work order | `Work_Order_Lot`, `Work order`, or `Lot` |
+| Planned parts (optional) | `Planned_Quantity` or `Planned parts` |
+
+Use one plan row per production date, line, shift, and work order, and one MES row per inspected part. Map `production_date` and `lot` to the MES production day and work order headers. The production day is the day assigned to the shift. For an overnight shift, use the assigned production day even if inspection finishes the next morning. The `time` mapping is optional for the reconciliation and required for a replay.
+
+Save both files as UTF-8 CSV. Header case and spaces are accepted, and blank lines are skipped. Use `YYYY-MM-DD`, `YYYY/MM/DD`, or `M/D/YYYY` for production dates. The report shows the original dates and IDs. Line, shift, and work order values must match exactly. Enter planned counts as positive whole numbers. Quote numbers with thousands separators and use a decimal point for fractional readings in µm. Omit the planned quantity column or leave individual quantities blank to check whether those orders arrived.
+
+An order is received when at least one of its parts is in the MES file. Missing orders, short receipts, excess parts, and unplanned orders all put the release under review. The matched part total counts up to the planned quantity on each order that has one. Surplus parts cannot fill another order's shortage. The report also checks the camera limits by received line and shift across the full window.
+
+Use `--output weekly.csv` for a single UTF-8 spreadsheet file with the decision and settings above the tables. Import ID columns as text in Excel if they contain leading zeros. The findings table includes `Planned parts` when at least one finding has a planned count. Use a fresh output path. The work order list supplies the plan, so use this option on its own without `--scheduled-shifts` or `--split-csv`.
+
 ## Plan with a case budget
 
 This example has 40% pilot disagreement, an eight-point accuracy gain, and a budget of 250 paired cases. Run from the cloned repository root.
