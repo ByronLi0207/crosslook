@@ -26,6 +26,8 @@ Use --a-name <name> and --b-name <name> to label the versions.
 With --grouped and both version names, use --handoff for one file with run details, counts, and parts.
 To check A by line and shift in that file, give all three limits:
   --max-missed-reject-pct <0-100> --max-false-reject-pct <0-100> --min-reference-parts <n>
+Add --scheduled-shifts <file.csv> with Line and Shift columns to check for missing exports.
+With a handoff .csv output, add --split-csv for separate summary, parts, and run files.
 For a planned replay, give both version names and these options:
   --rule <fixed|naive|spending|anytime> --horizon <n> --stride <n> [--alpha <decimal>]
 Add lot and item to the mapping to keep those keys. The false-positive target defaults to 0.05.
@@ -71,6 +73,62 @@ function readFields(line, location) {
   ));
 }
 
+async function readCsvFile(path, parse) {
+  try {
+    const inputInfo = await stat(path);
+    if (!inputInfo.isFile() || inputInfo.size > MAX_BYTES) throw new Error('Use a regular UTF-8 CSV no larger than 4 MiB.');
+    const chunks = [];
+    for await (const chunk of createReadStream(path, { end: MAX_BYTES })) chunks.push(chunk);
+    const bytes = Buffer.concat(chunks);
+    if (bytes.length > MAX_BYTES) throw new Error('Save a UTF-8 CSV no larger than 4 MiB.');
+    return { data: parse(decodeCsvBytes(bytes)), sha256: createHash('sha256').update(bytes).digest('hex') };
+  } catch (error) {
+    const detail = error.code ? `Could not read the CSV (${error.code}). Check the file name and permissions.` : error.message;
+    throw new Error(`${JSON.stringify(path)}: ${detail}`);
+  }
+}
+
+function groupKey(line, shift) {
+  return JSON.stringify([line, shift]);
+}
+
+function readScheduledShifts(csv) {
+  const lines = csv.split(/\r\n|\r|\n/);
+  const headerIndex = lines.findIndex(line => line.trim());
+  if (headerIndex === -1) throw new Error('Line 1, column 1: add the Line,Shift header and at least one planned group.');
+  const headerLocation = column => `Line ${headerIndex + 1}, column ${column + 1}`;
+  const headers = readFields(lines[headerIndex], headerLocation).map(headerKey);
+  const columns = ['line', 'shift'].map(key => {
+    const column = headers.indexOf(key);
+    if (column === -1) throw new Error(`${headerLocation(headers.length)}: missing required header. Add the ${key} column.`);
+    const duplicate = headers.indexOf(key, column + 1);
+    if (duplicate !== -1) throw new Error(`${headerLocation(duplicate)} (${key}): duplicate header. Keep one ${key} column.`);
+    return column;
+  });
+  const groups = new Map();
+  for (let index = headerIndex + 1; index < lines.length; index++) {
+    if (!lines[index].trim()) continue;
+    const location = column => `Line ${index + 1}, column ${column + 1}${headers[column] ? ` (${headers[column]})` : ''}`;
+    const fields = readFields(lines[index], location);
+    if (fields.length < headers.length) {
+      throw new Error(`${location(fields.length)}: missing field. Fill in the ${headers[fields.length]} column.`);
+    }
+    if (fields.length > headers.length) throw new Error(`${location(headers.length)}: extra field. Quote text with commas.`);
+    for (const column of columns) {
+      if (!fields[column].trim()) throw new Error(`${location(column)}: missing ${headers[column]}. Enter the original ${headers[column]}.`);
+    }
+    const [line, shift] = columns.map(column => fields[column]);
+    const key = groupKey(line, shift);
+    if (groups.has(key)) {
+      throw new Error(`${location(columns[1])}: duplicate planned line and shift (first seen on line ${groups.get(key).sourceLine}). Keep one row per group.`);
+    }
+    if (groups.size === MAX_PAIRS) throw new Error(`${location(0)}: use at most ${MAX_PAIRS} planned groups.`);
+    groups.set(key, { line, shift, sourceLine: index + 1 });
+  }
+  if (!groups.size) throw new Error(`Line ${headerIndex + 2}, column 1: add at least one planned line and shift.`);
+  return groups;
+}
+
 function micrometers(field, location) {
   const value = field.trim();
   if (!NUMBER.test(value)) {
@@ -111,7 +169,7 @@ function readTime(field, location) {
   return { epochMs, nanoseconds: Number(fraction.padEnd(9, '0')), utcTime };
 }
 
-function readInspections(csv, threshold, { names, required, mapped, grouped }) {
+function readInspections(csv, threshold, { names, required, mapped, grouped, allowEmpty }) {
   const lines = csv.split(/\r\n|\r|\n/);
   const headerIndex = lines.findIndex(line => line.trim());
   if (headerIndex === -1) throw new Error('Line 1, column 1: add the inspection CSV header and at least one part.');
@@ -168,7 +226,7 @@ function readInspections(csv, threshold, { names, required, mapped, grouped }) {
       line: fields[columns.line], shift: fields[columns.shift], sku: fields[columns.item], lot: fields[columns.lot],
     });
   }
-  if (!parts.length) throw new Error(`Line ${headerIndex + 2}, column 1: add at least one inspected part.`);
+  if (!parts.length && !allowEmpty) throw new Error(`Line ${headerIndex + 2}, column 1: add at least one inspected part.`);
   return parts.sort((a, b) => a.epochMs - b.epochMs || a.nanoseconds - b.nanoseconds);
 }
 
@@ -316,16 +374,16 @@ function countErrors(totals, part) {
   }
 }
 
-async function groupedFile({ parts, threshold, input, mapping, values, design, markdown, handoff }) {
+async function groupedFile({ parts, threshold, input, mapping, values, design, markdown, handoff, schedule }) {
   const newTotals = () => ({ rejects: 0, aMissed: 0, bMissed: 0, passes: 0, aFalse: 0, bFalse: 0 });
   const full = newTotals();
   const groups = new Map();
   const errors = [];
   for (const part of parts) {
     const { line, shift, aCorrect, bCorrect } = part;
-    const groupKey = JSON.stringify([line, shift]);
-    if (!groups.has(groupKey)) groups.set(groupKey, { line, shift, ...newTotals() });
-    countErrors(groups.get(groupKey), part);
+    const key = groupKey(line, shift);
+    if (!groups.has(key)) groups.set(key, { line, shift, ...newTotals() });
+    countErrors(groups.get(key), part);
     countErrors(full, part);
     if (!aCorrect || !bCorrect) {
       const vision = aCorrect ? 'B' : bCorrect ? 'A' : 'A and B';
@@ -347,8 +405,45 @@ async function groupedFile({ parts, threshold, input, mapping, values, design, m
   const counts = `Full file: A missed ${full.aMissed} of ${full.rejects} rejects and falsely rejected ${full.aFalse} of ${full.passes} passes. `
     + `B missed ${full.bMissed} of ${full.rejects} rejects and falsely rejected ${full.bFalse} of ${full.passes} passes.`;
   const limits = handoff?.limits;
+  let groupRows = [...groups.values()];
   let decision;
-  if (limits) {
+  const coverageSettings = [];
+  if (schedule) {
+    const plannedGroups = schedule.data;
+    let missing = 0;
+    let flagged = 0;
+    groupRows = Array.from(plannedGroups, ([key, { line, shift }]) => {
+      const row = groups.get(key);
+      if (!row) {
+        missing++;
+        flagged++;
+        return { line, shift, ...newTotals(), limitCheck: 'Missing export' };
+      }
+      row.limitCheck = checkLimits(row, limits);
+      if (row.limitCheck !== 'Within limits') flagged++;
+      return row;
+    });
+    const planned = groupRows.length;
+    const received = planned - missing;
+    const offSchedule = [...groups].filter(([key]) => !plannedGroups.has(key));
+    for (const [, row] of offSchedule) {
+      row.limitCheck = 'Not on schedule';
+      groupRows.push(row);
+    }
+    const missingNote = missing ? ` (${missing} missing export${missing === 1 ? '' : 's'})` : '';
+    decision = flagged || offSchedule.length
+      ? `Hold for review: ${flagged} of ${planned} planned line and shift groups flagged${missingNote}.`
+      : `Within limits: all ${planned} planned line and shift groups meet A's limits and sample minimum.`;
+    decision += ` Received ${received} of ${planned} planned line and shift groups.`;
+    if (offSchedule.length) {
+      decision += ` ${offSchedule.length} received group${offSchedule.length === 1 ? '' : 's'} not on schedule.`;
+    }
+    coverageSettings.push(
+      ['Scheduled shifts file', basename(schedule.path)], ['Scheduled shifts SHA-256', schedule.sha256],
+      ['Planned line and shift groups', planned], ['Received planned groups', received],
+      ['Missing planned groups', missing], ['Groups not on schedule', offSchedule.length],
+    );
+  } else if (limits) {
     let flagged = 0;
     for (const row of groups.values()) {
       row.limitCheck = checkLimits(row, limits);
@@ -364,7 +459,7 @@ async function groupedFile({ parts, threshold, input, mapping, values, design, m
   const shift = ['Shift', 'shift'];
   const keys = [['Part ID', 'partId'], line, shift, ['Lot', 'lot'], ['Item', 'sku']];
   const errorFields = [['Error', 'result'], ['Vision', 'vision']];
-  const summaryRows = [{ line: 'Full file', ...full }, ...groups.values()];
+  const summaryRows = [{ line: 'Full file', ...full }, ...groupRows];
   const table = (render, rows, fields) => {
     const headings = fields.map(([label]) => label);
     const values = rows.map(row => fields.map(([, key]) => row[key]));
@@ -377,8 +472,8 @@ async function groupedFile({ parts, threshold, input, mapping, values, design, m
     ['Reference passes', 'passes'], ['A false rejects', 'aFalse'], ['B false rejects', 'bFalse']];
   const limitField = ['A limit check', 'limitCheck'];
   if (limits) summaryFields.push(limitField);
+  const csvTable = (headings, rows) => spreadsheetCsv([headings, ...rows]);
   if (!markdown && !handoff) {
-    const csvTable = (headings, rows) => spreadsheetCsv([headings, ...rows]);
     const content = table(csvTable, summaryRows, summaryFields);
     const details = errors.length ? table(csvTable, errors, [...detailFields, ['Readings (reference / A / B in µm)', 'readings']]) : null;
     return { content, details, conclusion };
@@ -395,6 +490,7 @@ async function groupedFile({ parts, threshold, input, mapping, values, design, m
     ...(aName ? [['A version', aName.trim()]] : []),
     ...(bName ? [['B version', bName.trim()]] : []),
     ['Reject threshold', `At or above ${threshold} µm (micrometers). Metrology sets the reference.`],
+    ...coverageSettings,
   ];
   if (limits) {
     settings.push(
@@ -414,6 +510,27 @@ async function groupedFile({ parts, threshold, input, mapping, values, design, m
   const crossingPart = crossing && parts[crossing.pairIndex - 1];
   const replayDetail = crossing ? `${status} Check ${design.looks.indexOf(crossing.n) + 1} of ${design.looks.length} planned. `
     + `A won ${crossing.aWins} of ${crossing.n} disagreements at the crossing.` : status;
+  const crossingTrace = crossingPart && table(markdownTable, [crossingPart], traceFields([crossingPart]));
+  if (values['split-csv']) {
+    const rowsWithKeys = errors.length ? errors : parts;
+    const optionalKeys = keys.slice(3).filter(([, key]) => rowsWithKeys.some(row => row[key]?.trim()));
+    const splitFields = [...keys.slice(0, 3), ...optionalKeys, errorFields[0], ['Version with error', 'vision'],
+      ['Reference reading (µm)', 'reference'], ['A reading (µm)', 'a'], ['B reading (µm)', 'b'],
+      ['Reference distance to threshold (µm)', 'distance']];
+    const splitRows = errors.map(part => ({
+      ...part,
+      vision: [!part.aCorrect && aName.trim(), !part.bCorrect && bName.trim()].filter(Boolean).join(' and '),
+      distance: thresholdDistance(part.reference, threshold),
+    }));
+    const run = ['# Vision inspection run details', decision ?? counts, markdownTable(['Run details', 'Value'], settings),
+      replayDetail, crossingTrace].filter(Boolean).join('\n\n') + '\n';
+    return {
+      content: table(csvTable, summaryRows, summaryFields),
+      details: table(csvTable, splitRows, splitFields),
+      run,
+      conclusion,
+    };
+  }
   if (!markdown) {
     const csvRows = (headings, rows) => [headings, ...rows];
     const rows = [['Run details', 'Value'], ['Conclusion', decision ?? counts], ...settings];
@@ -440,7 +557,7 @@ async function groupedFile({ parts, threshold, input, mapping, values, design, m
     : 'No parts to review.';
   const title = design ? '# Vision inspection sign-off' : '# Vision inspection review';
   const content = [title, decision, markdownTable(['Run details', 'Value'], settings),
-    replayDetail, crossingPart && table(markdownTable, [crossingPart], traceFields([crossingPart])), summary,
+    replayDetail, crossingTrace, summary,
     'Missed rejects are out of reference rejects. False rejects are out of reference passes. A zero denominator means there were no reference parts of that type.',
     `## Parts to review\n\n${partsToReview}`].filter(Boolean).join('\n\n') + '\n';
   return { content, conclusion };
@@ -476,6 +593,7 @@ async function main() {
     'a-name': { type: 'string' }, 'b-name': { type: 'string' },
     handoff: { type: 'boolean' }, 'max-missed-reject-pct': { type: 'string' },
     'max-false-reject-pct': { type: 'string' }, 'min-reference-parts': { type: 'string' },
+    'scheduled-shifts': { type: 'string' }, 'split-csv': { type: 'boolean' },
   } });
   if (values.help) {
     console.log(HELP);
@@ -499,32 +617,30 @@ async function main() {
   const input = positionals[0];
   const threshold = micrometers(values['threshold-um'], '--threshold-um');
   const limits = monthlyLimits(values);
+  const schedulePath = values['scheduled-shifts'];
+  if (schedulePath !== undefined && !limits) {
+    throw new Error(`Use --scheduled-shifts with --grouped and all three monthly limits: ${LIMIT_OPTIONS.map(name => `--${name}`).join(', ')}.`);
+  }
   const handoff = (values.handoff || limits) ? { limits } : null;
+  if (values['split-csv'] && (!handoff || suffix !== '.csv')) {
+    throw new Error('Use --split-csv with --grouped, a .csv output, and --handoff or all three monthly limits.');
+  }
   const design = grouped ? groupedPlan(values, handoff) : null;
   const required = grouped ? [...REQUIRED_COLUMNS, 'line', 'shift'] : REQUIRED_COLUMNS;
   const mapped = mapping !== undefined;
   const { names, sha256: mappingSha } = mapped ? await readMapping(mapping, required)
     : { names: grouped ? { ...DEFAULT_COLUMNS, lot: 'lot' } : DEFAULT_COLUMNS };
-  let parts;
-  try {
-    const inputInfo = await stat(input);
-    if (!inputInfo.isFile() || inputInfo.size > MAX_BYTES) throw new Error('Use a regular UTF-8 CSV no larger than 4 MiB.');
-    const chunks = [];
-    for await (const chunk of createReadStream(input, { end: MAX_BYTES })) chunks.push(chunk);
-    const bytes = Buffer.concat(chunks);
-    if (bytes.length > MAX_BYTES) throw new Error('Save a UTF-8 CSV no larger than 4 MiB.');
-    parts = readInspections(decodeCsvBytes(bytes), threshold, { names, required, mapped, grouped });
-    if (handoff) {
-      handoff.inputSha = createHash('sha256').update(bytes).digest('hex');
-      handoff.mappingSha = mappingSha;
-    }
-  } catch (error) {
-    const detail = error.code ? `Could not read the CSV (${error.code}). Check the file name and permissions.` : error.message;
-    throw new Error(`${JSON.stringify(input)}: ${detail}`);
+  const schedule = schedulePath === undefined ? null
+    : { path: schedulePath, ...await readCsvFile(schedulePath, readScheduledShifts) };
+  const { data: parts, sha256: inputSha } = await readCsvFile(input, csv => readInspections(csv, threshold,
+    { names, required, mapped, grouped, allowEmpty: Boolean(schedule) }));
+  if (handoff) {
+    handoff.inputSha = inputSha;
+    handoff.mappingSha = mappingSha;
   }
   let report;
   if (grouped) {
-    report = await groupedFile({ parts, threshold, input, mapping, values, design, markdown, handoff });
+    report = await groupedFile({ parts, threshold, input, mapping, values, design, markdown, handoff, schedule });
   } else if (errors) {
     report = qualityFile(parts, threshold, markdown);
   } else {
@@ -533,9 +649,11 @@ async function main() {
       conclusion: `Scored ${parts.length} parts at a reject threshold of ${threshold} µm.`,
     };
   }
-  const { content, details, conclusion } = report;
+  const { content, details, run, conclusion } = report;
   const outputs = [[values.output, content]];
-  if (details) outputs.push([`${values.output.slice(0, -extension.length)}-parts${extension}`, details]);
+  const outputStem = values.output.slice(0, -extension.length);
+  if (details) outputs.push([`${outputStem}-parts${extension}`, details]);
+  if (run) outputs.push([`${outputStem}-run.md`, run]);
   try {
     await writeOutputs(outputs);
   } catch (error) {

@@ -1,0 +1,11 @@
+{
+  "time": "QC_Completed_UTC",
+  "part": "Part_Serial",
+  "line": "Press_ID",
+  "shift": "Production_Shift",
+  "lot": "Lot_ID",
+  "item": "Drawing_No",
+  "reference": "CMM_Burr_um",
+  "a": "Trial_Camera_Burr_um",
+  "b": "Current_Camera_Burr_um"
+}

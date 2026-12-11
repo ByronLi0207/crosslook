@@ -232,6 +232,53 @@ P07-N-81118,P07,Night,LOT-2611-P07-N-05,BRKT-0712,Missed reject,A,80.2,79.8,80.4
 
 Forward the one file with its run details. It includes both camera versions, the settings, the input names and SHA-256 checksums, and the Crosslook version. The code checksum covers the report script and calculation engine. To share a report without checking limits, replace the three limit options with `--handoff`. Keep both version labels. Add a replay plan as above if you set one in advance.
 
+### Check coverage against the shift schedule
+
+Before reviewing a camera release, list every line and shift that should send parts. Save the list as a UTF-8 CSV with `Line,Shift` headers and one row per planned group. Header case and surrounding spaces are ignored. Copy line and shift values as they appear in the MES export, including case and spaces.
+
+From the repository root, run the check on the [synthetic MES export](../examples/vision-release-mes.csv) for 1,100 stamped brackets, its [column mapping](../examples/vision-release-columns.json), and the [synthetic schedule](../examples/vision-release-shifts.csv). The reference and both cameras measure burr height in µm.
+
+```sh
+node scripts/vision-pairs.mjs examples/vision-release-mes.csv \
+  --mapping examples/vision-release-columns.json --scheduled-shifts examples/vision-release-shifts.csv \
+  --threshold-um 80 --grouped --a-name FW-3.8.2 --b-name FW-3.7.6 \
+  --max-missed-reject-pct 5 --max-false-reject-pct 2 --min-reference-parts 40 \
+  --output release.md
+```
+
+```text
+Hold for review: 1 of 6 planned line and shift groups flagged (1 missing export). Received 5 of 6 planned line and shift groups. Full file: A missed 9 of 300 rejects and falsely rejected 11 of 800 passes. B missed 9 of 300 rejects and falsely rejected 41 of 800 passes.
+Wrote release.md
+```
+
+The Markdown report keeps the decision, run details, and counts together. Its group rows follow the schedule. A planned group counts as received when at least one of its parts is in the export. The error limits and minimum reference counts apply to each received planned group. `Missing export` means a scheduled group has no parts in the file. A header-only MES export marks all planned groups as missing. A group marked `Not on schedule` came in the export and was absent from the schedule. Both cases put the release under review.
+
+The night shift on PR18 is at the 5% missed-reject limit. The report holds for the missing night shift on PR24.
+
+| Line | Shift | A missed rejects | B missed rejects | A false rejects | B false rejects | A limit check |
+| --- | --- | --- | --- | --- | --- | --- |
+| PR18 | Night | 3 / 60 | 2 / 60 | 2 / 160 | 10 / 160 | Within limits |
+| PR24 | Night | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | Missing export |
+
+For Excel or Power Query, use the same inputs and limits with separate tables.
+
+```sh
+node scripts/vision-pairs.mjs examples/vision-release-mes.csv \
+  --mapping examples/vision-release-columns.json --scheduled-shifts examples/vision-release-shifts.csv \
+  --threshold-um 80 --grouped --a-name FW-3.8.2 --b-name FW-3.7.6 \
+  --max-missed-reject-pct 5 --max-false-reject-pct 2 --min-reference-parts 40 \
+  --split-csv --output release.csv
+```
+
+`release.csv` gives the count and denominator columns for each group. The `Full file` total has an empty shift. `release-parts.csv` lists errors from both versions with the original trace keys and readings in µm. `Lot` and `Item` appear when the parts have values for those keys. A run with no errors writes a header-only parts file. Import numeric or date-like IDs as text.
+
+```csv
+Part ID,Line,Shift,Lot,Item,Error,Version with error,Reference reading (µm),A reading (µm),B reading (µm),Reference distance to threshold (µm)
+SYN-00101,PR12,Day,SYN-LOT-PR12-D-01,SYN-BRKT-0120,Missed reject,FW-3.8.2,80.2,79.8,80.4,0.2
+```
+
+`release-run.md` gives the decision, coverage, file names and checksums, version labels, and settings. Keep it with the two CSVs. Use new output names for each run.
+
 ## Plan with a case budget
 
 This example has 40% pilot disagreement, an eight-point accuracy gain, and a budget of 250 paired cases. Run from the cloned repository root.
