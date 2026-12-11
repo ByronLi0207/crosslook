@@ -195,6 +195,43 @@ To open the tables in a spreadsheet, replace `--output quality.md` with `--outpu
 
 Copy the [column mapping](../examples/vision-mes-columns.json) for your own UTF-8 export. Set each value to the matching CSV header. The `reference`, `a`, and `b` columns must use µm. Use the number and date formats in [Archive a paired replay](#archive-a-paired-replay). Include `line` and `shift` for grouped reports, and add `lot` and `item` when the export has them. Reuse the mapping next month. Update the camera column names when they change, and set the version labels with `--a-name` and `--b-name`.
 
+### Check monthly vision limits
+
+Set the reject threshold, the two error limits, and the minimum sample size before reviewing outcomes. Run from the repository root with the [synthetic monthly MES export](../examples/vision-monthly-mes.csv) and its [column mapping](../examples/vision-monthly-columns.json). The example contains 640 stamped parts from two lines and two shifts.
+
+```sh
+node scripts/vision-pairs.mjs examples/vision-monthly-mes.csv \
+  --mapping examples/vision-monthly-columns.json --threshold-um 80 --grouped \
+  --a-name v3.4 --b-name v3.3 --max-missed-reject-pct 5 --max-false-reject-pct 2 \
+  --min-reference-parts 20 --output monthly.md
+```
+
+```text
+Hold for review: 2 of 4 line and shift groups flagged. Full file: A missed 7 of 80 rejects and falsely rejected 10 of 560 passes. B missed 6 of 80 rejects and falsely rejected 71 of 560 passes.
+Wrote monthly.md
+```
+
+The limits apply to the trial version A. The current version B provides comparison counts. The report checks each line and shift present in the export. Missed rejects use the number of reference rejects. False rejects use the number of reference passes. Each reference count must meet the minimum. An error rate equal to its limit is within the limit. A shift can be both over a limit and short of reference parts. Use the flagged shifts and original part IDs in your release review.
+
+Across the file, A got 623 of 640 calls right and B got 563. The night shift on P07 still needs review. These rows show how the day shift at exactly 5% and the two flagged night shifts appear.
+
+| Line | Shift | A missed rejects | B missed rejects | A false rejects | B false rejects | A limit check |
+| --- | --- | --- | --- | --- | --- | --- |
+| P04 | Day | 1 / 20 | 2 / 20 | 2 / 140 | 18 / 140 | Within limits |
+| P04 | Night | 2 / 20 | 2 / 20 | 4 / 140 | 19 / 140 | Missed reject limit exceeded, False reject limit exceeded |
+| P07 | Night | 4 / 20 | 1 / 20 | 2 / 140 | 16 / 140 | Missed reject limit exceeded |
+
+Choose `--output monthly.csv` for one spreadsheet file with the run details, counts, and parts to review in separate sections. Select the parts table before applying a filter in Excel. Filter the line and shift columns to find the parts for one team. Use `Reference distance to threshold` to find parts near the cutoff on either side. The three readings and the distance are numeric and use µm. Import numeric or date-like IDs as text to keep the original characters.
+
+The parts section includes this row for a miss 0.2 µm from the reject threshold.
+
+```csv
+Part ID,Line,Shift,Lot,Item,Error,Vision,Reference reading,A reading,B reading,Reference distance to threshold
+P07-N-81118,P07,Night,LOT-2611-P07-N-05,BRKT-0712,Missed reject,A,80.2,79.8,80.4,0.2
+```
+
+Forward the one file with its run details. It includes both camera versions, the settings, the input names and SHA-256 checksums, and the Crosslook version. The code checksum covers the report script and calculation engine. To share a report without checking limits, replace the three limit options with `--handoff`. Keep both version labels. Add a replay plan as above if you set one in advance.
+
 ## Plan with a case budget
 
 This example has 40% pilot disagreement, an eight-point accuracy gain, and a budget of 250 paired cases. Run from the cloned repository root.

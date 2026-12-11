@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { link, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, join } from 'node:path';
@@ -21,11 +22,14 @@ The template uses A for v2.8 and B for v2.7.
 Use --errors with the template columns to write error counts and parts instead of paired scores.
 Use --mapping to name your time, part, reference, a, and b CSV headers in a JSON object.
 Use --grouped with line and shift columns for a review of error counts and parts.
-Use --a-name <name> and --b-name <name> to label the versions in Markdown.
+Use --a-name <name> and --b-name <name> to label the versions.
+With --grouped and both version names, use --handoff for one file with run details, counts, and parts.
+To check A by line and shift in that file, give all three limits:
+  --max-missed-reject-pct <0-100> --max-false-reject-pct <0-100> --min-reference-parts <n>
 For a planned replay, give both version names and these options:
   --rule <fixed|naive|spending|anytime> --horizon <n> --stride <n> [--alpha <decimal>]
 Add lot and item to the mapping to keep those keys. The false-positive target defaults to 0.05.
-With --grouped and a .csv output, errors go in a separate -parts.csv file.
+With a grouped .csv output, errors go in a separate -parts.csv file by default.
 Choose a new .csv output path, or a new .md path with --errors or --grouped.`;
 
 function headerKey(value) {
@@ -34,7 +38,8 @@ function headerKey(value) {
 
 async function readMapping(path, required) {
   try {
-    const columns = JSON.parse((await readFile(path, 'utf8')).replace(/^\uFEFF/, ''));
+    const bytes = await readFile(path);
+    const columns = JSON.parse(decodeCsvBytes(bytes));
     if (!columns || typeof columns !== 'object' || Array.isArray(columns)) {
       throw new Error('Use a JSON object with a CSV header name for each field.');
     }
@@ -53,7 +58,7 @@ async function readMapping(path, required) {
     for (const key of required) {
       if (!Object.hasOwn(columns, key)) throw new Error(`Add the ${key} field with its CSV header name.`);
     }
-    return columns;
+    return { names: columns, sha256: createHash('sha256').update(bytes).digest('hex') };
   } catch (error) {
     const detail = error.code ? `Could not read the column mapping (${error.code}). Check the file name and permissions.` : error.message;
     throw new Error(`${JSON.stringify(path)}: ${detail}`);
@@ -210,14 +215,15 @@ function qualityFile(parts, threshold, markdown) {
 
 const PLAN_OPTIONS = ['rule', 'horizon', 'stride', 'alpha'];
 const VERSION_OPTIONS = ['a-name', 'b-name'];
+const LIMIT_OPTIONS = ['max-missed-reject-pct', 'max-false-reject-pct', 'min-reference-parts'];
 
-function groupedPlan(values) {
+function groupedPlan(values, handoff) {
   const hasPlan = PLAN_OPTIONS.some(name => values[name] !== undefined);
   if (hasPlan && !Object.hasOwn(POLICY_LABELS, values.rule)) {
     throw new Error(`--grouped needs --rule with one of ${Object.keys(POLICY_LABELS).join(', ')}.`);
   }
   for (const name of VERSION_OPTIONS) {
-    if (!hasPlan && values[name] === undefined) continue;
+    if (!hasPlan && !handoff && values[name] === undefined) continue;
     if (!values[name]?.trim() || /[\r\n]/.test(values[name])) {
       throw new Error(`--${name} requires a nonblank version name on one line.`);
     }
@@ -233,6 +239,71 @@ function groupedPlan(values) {
   });
 }
 
+function monthlyLimits(values) {
+  const [missedOption, falseOption, minimumOption] = LIMIT_OPTIONS;
+  if (!LIMIT_OPTIONS.some(name => values[name] !== undefined)) return null;
+  if (LIMIT_OPTIONS.some(name => values[name] === undefined)) {
+    throw new Error(`Give all three limits together: ${LIMIT_OPTIONS.map(name => `--${name}`).join(', ')}.`);
+  }
+  const percent = name => {
+    const message = `--${name}: enter a percentage from 0 to 100 with a decimal point if needed.`;
+    let exact;
+    try {
+      exact = scaleDecimal(values[name].trim());
+    } catch (error) {
+      throw new Error(`${message} ${error.message}`);
+    }
+    if (exact.startsWith('-') || (exact !== '100' && reachesThreshold(exact, '100'))) {
+      throw new Error(message);
+    }
+    return exact;
+  };
+  const minimum = values[minimumOption].trim();
+  if (!/^\d+$/.test(minimum) || Number(minimum) < 1 || Number(minimum) > MAX_PAIRS) {
+    throw new Error(`--${minimumOption}: enter a whole number from 1 to ${MAX_PAIRS}.`);
+  }
+  return { missed: percent(missedOption), falseReject: percent(falseOption), minimum: Number(minimum) };
+}
+
+function decimalPlaces(value) {
+  return value.split('.')[1]?.length ?? 0;
+}
+
+function decimalUnits(value, places) {
+  return BigInt(value.replace('.', '') + '0'.repeat(places - decimalPlaces(value)));
+}
+
+function aboveLimit(count, total, limit) {
+  const places = decimalPlaces(limit);
+  // Compare the observed fraction to the supplied decimal exactly, including equality.
+  return BigInt(count * 100) * 10n ** BigInt(places) > BigInt(total) * decimalUnits(limit, places);
+}
+
+function checkLimits(row, limits) {
+  const findings = [];
+  if (aboveLimit(row.aMissed, row.rejects, limits.missed)) findings.push('Missed reject limit exceeded');
+  if (aboveLimit(row.aFalse, row.passes, limits.falseReject)) findings.push('False reject limit exceeded');
+  if (row.rejects < limits.minimum) findings.push('Too few reference rejects');
+  if (row.passes < limits.minimum) findings.push('Too few reference passes');
+  return findings.join(', ') || 'Within limits';
+}
+
+function thresholdDistance(reference, threshold) {
+  const places = Math.max(decimalPlaces(reference), decimalPlaces(threshold));
+  const difference = decimalUnits(reference, places) - decimalUnits(threshold, places);
+  const digits = String(difference < 0n ? -difference : difference).padStart(places + 1, '0');
+  if (!places) return digits;
+  const fraction = digits.slice(-places).replace(/0+$/, '');
+  return digits.slice(0, -places) + (fraction ? `.${fraction}` : '');
+}
+
+async function codeHash() {
+  const sources = await Promise.all([
+    readFile(new URL(import.meta.url)), readFile(new URL('../docs/engine.mjs', import.meta.url)),
+  ]);
+  return createHash('sha256').update(sources[0]).update('\0').update(sources[1]).digest('hex');
+}
+
 function countErrors(totals, part) {
   if (part.reject) {
     totals.rejects++;
@@ -245,7 +316,7 @@ function countErrors(totals, part) {
   }
 }
 
-async function groupedFile({ parts, threshold, input, mapping, values, design, markdown }) {
+async function groupedFile({ parts, threshold, input, mapping, values, design, markdown, handoff }) {
   const newTotals = () => ({ rejects: 0, aMissed: 0, bMissed: 0, passes: 0, aFalse: 0, bFalse: 0 });
   const full = newTotals();
   const groups = new Map();
@@ -275,7 +346,19 @@ async function groupedFile({ parts, threshold, input, mapping, values, design, m
   }
   const counts = `Full file: A missed ${full.aMissed} of ${full.rejects} rejects and falsely rejected ${full.aFalse} of ${full.passes} passes. `
     + `B missed ${full.bMissed} of ${full.rejects} rejects and falsely rejected ${full.bFalse} of ${full.passes} passes.`;
-  const conclusion = design ? `${POLICY_LABELS[rule]}: ${status} ${counts}` : counts;
+  const limits = handoff?.limits;
+  let decision;
+  if (limits) {
+    let flagged = 0;
+    for (const row of groups.values()) {
+      row.limitCheck = checkLimits(row, limits);
+      if (row.limitCheck !== 'Within limits') flagged++;
+    }
+    decision = flagged
+      ? `Hold for review: ${flagged} of ${groups.size} line and shift groups flagged.`
+      : `Within limits: all ${groups.size} line and shift groups meet A's limits and sample minimum.`;
+  }
+  const conclusion = [decision, design && `${POLICY_LABELS[rule]}: ${status}`, counts].filter(Boolean).join(' ');
 
   const line = ['Line', 'line'];
   const shift = ['Shift', 'shift'];
@@ -289,11 +372,13 @@ async function groupedFile({ parts, threshold, input, mapping, values, design, m
   };
   const traceFields = rows => keys.filter(([, key]) => rows.some(row => row[key]));
   const detailFields = [...traceFields(errors), ...errorFields];
-  if (!markdown) {
+  const summaryFields = [line, shift,
+    ['Reference rejects', 'rejects'], ['A missed rejects', 'aMissed'], ['B missed rejects', 'bMissed'],
+    ['Reference passes', 'passes'], ['A false rejects', 'aFalse'], ['B false rejects', 'bFalse']];
+  const limitField = ['A limit check', 'limitCheck'];
+  if (limits) summaryFields.push(limitField);
+  if (!markdown && !handoff) {
     const csvTable = (headings, rows) => spreadsheetCsv([headings, ...rows]);
-    const summaryFields = [line, shift,
-      ['Reference rejects', 'rejects'], ['A missed rejects', 'aMissed'], ['B missed rejects', 'bMissed'],
-      ['Reference passes', 'passes'], ['A false rejects', 'aFalse'], ['B false rejects', 'bFalse']];
     const content = table(csvTable, summaryRows, summaryFields);
     const details = errors.length ? table(csvTable, errors, [...detailFields, ['Readings (reference / A / B in µm)', 'readings']]) : null;
     return { content, details, conclusion };
@@ -302,12 +387,22 @@ async function groupedFile({ parts, threshold, input, mapping, values, design, m
   const { version } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
   const settings = [
     ['Input file', basename(input)],
-    ...(mapping ? [['Column mapping', basename(mapping)]] : []),
+    ...(handoff ? [['Input SHA-256', handoff.inputSha]] : []),
+    ...(mapping || handoff ? [['Column mapping', mapping ? basename(mapping) : 'Built-in columns']] : []),
+    ...(handoff?.mappingSha ? [['Mapping SHA-256', handoff.mappingSha]] : []),
     ['Crosslook version', version],
+    ...(handoff ? [['Code SHA-256', await codeHash()]] : []),
     ...(aName ? [['A version', aName.trim()]] : []),
     ...(bName ? [['B version', bName.trim()]] : []),
     ['Reject threshold', `At or above ${threshold} µm (micrometers). Metrology sets the reference.`],
   ];
+  if (limits) {
+    settings.push(
+      ['A missed reject limit', `${limits.missed}% of reference rejects`],
+      ['A false reject limit', `${limits.falseReject}% of reference passes`],
+      ['Minimum per line and shift', `${limits.minimum} reference rejects and ${limits.minimum} reference passes`],
+    );
+  }
   if (design) {
     const { config: { alpha, stride, horizon }, looks } = design;
     settings.push(
@@ -319,15 +414,32 @@ async function groupedFile({ parts, threshold, input, mapping, values, design, m
   const crossingPart = crossing && parts[crossing.pairIndex - 1];
   const replayDetail = crossing ? `${status} Check ${design.looks.indexOf(crossing.n) + 1} of ${design.looks.length} planned. `
     + `A won ${crossing.aWins} of ${crossing.n} disagreements at the crossing.` : status;
-  const summary = markdownTable(['Line', 'Shift', 'A missed rejects', 'B missed rejects', 'A false rejects', 'B false rejects'],
+  if (!markdown) {
+    const csvRows = (headings, rows) => [headings, ...rows];
+    const rows = [['Run details', 'Value'], ['Conclusion', decision ?? counts], ...settings];
+    if (replayDetail) rows.push(['Replay result', replayDetail]);
+    if (crossingPart) {
+      for (const [label, key] of traceFields([crossingPart])) rows.push([`Crossing ${label.toLowerCase()}`, crossingPart[key]]);
+    }
+    rows.push([], ...table(csvRows, summaryRows, summaryFields));
+    if (errors.length) {
+      const readings = [['Reference reading', 'reference'], ['A reading', 'a'], ['B reading', 'b'],
+        ['Reference distance to threshold', 'distance']];
+      const details = errors.map(part => ({ ...part, distance: thresholdDistance(part.reference, threshold) }));
+      rows.push([], ...table(csvRows, details, [...detailFields, ...readings]));
+    }
+    return { content: spreadsheetCsv(rows), conclusion };
+  }
+  const limitHeadings = limits ? [limitField[0]] : [];
+  const summary = markdownTable(['Line', 'Shift', 'A missed rejects', 'B missed rejects', 'A false rejects', 'B false rejects', ...limitHeadings],
     summaryRows.map(row => [row.line, row.shift, `${row.aMissed} / ${row.rejects}`, `${row.bMissed} / ${row.rejects}`,
-      `${row.aFalse} / ${row.passes}`, `${row.bFalse} / ${row.passes}`]));
+      `${row.aFalse} / ${row.passes}`, `${row.bFalse} / ${row.passes}`, ...(limits ? [row.limitCheck] : [])]));
   const partsToReview = errors.length
     ? 'Readings are in reference, A, B order.\n\n'
       + table(markdownTable, errors, [...detailFields, ['Readings (µm)', 'readings']])
     : 'No parts to review.';
   const title = design ? '# Vision inspection sign-off' : '# Vision inspection review';
-  const content = [title, markdownTable(['Run details', 'Value'], settings),
+  const content = [title, decision, markdownTable(['Run details', 'Value'], settings),
     replayDetail, crossingPart && table(markdownTable, [crossingPart], traceFields([crossingPart])), summary,
     'Missed rejects are out of reference rejects. False rejects are out of reference passes. A zero denominator means there were no reference parts of that type.',
     `## Parts to review\n\n${partsToReview}`].filter(Boolean).join('\n\n') + '\n';
@@ -362,6 +474,8 @@ async function main() {
     mapping: { type: 'string' }, grouped: { type: 'boolean' }, rule: { type: 'string' },
     horizon: { type: 'string' }, stride: { type: 'string' }, alpha: { type: 'string' },
     'a-name': { type: 'string' }, 'b-name': { type: 'string' },
+    handoff: { type: 'boolean' }, 'max-missed-reject-pct': { type: 'string' },
+    'max-false-reject-pct': { type: 'string' }, 'min-reference-parts': { type: 'string' },
   } });
   if (values.help) {
     console.log(HELP);
@@ -372,6 +486,9 @@ async function main() {
   }
   const { grouped, errors, mapping } = values;
   if (errors && (grouped || mapping !== undefined)) throw new Error('Use --grouped instead of --errors for a mapped or grouped report.');
+  if (!grouped && (values.handoff || LIMIT_OPTIONS.some(name => values[name] !== undefined))) {
+    throw new Error('Use --grouped with --handoff or the monthly limits.');
+  }
   if (!grouped && [...PLAN_OPTIONS, ...VERSION_OPTIONS].some(name => values[name] !== undefined)) {
     throw new Error('Use --grouped with version names and replay settings.');
   }
@@ -381,10 +498,13 @@ async function main() {
   if (suffix !== '.csv' && !markdown) throw new Error('Use a .csv output path, or a .md path with --errors or --grouped.');
   const input = positionals[0];
   const threshold = micrometers(values['threshold-um'], '--threshold-um');
-  const design = grouped ? groupedPlan(values) : null;
+  const limits = monthlyLimits(values);
+  const handoff = (values.handoff || limits) ? { limits } : null;
+  const design = grouped ? groupedPlan(values, handoff) : null;
   const required = grouped ? [...REQUIRED_COLUMNS, 'line', 'shift'] : REQUIRED_COLUMNS;
   const mapped = mapping !== undefined;
-  const names = mapped ? await readMapping(mapping, required) : grouped ? { ...DEFAULT_COLUMNS, lot: 'lot' } : DEFAULT_COLUMNS;
+  const { names, sha256: mappingSha } = mapped ? await readMapping(mapping, required)
+    : { names: grouped ? { ...DEFAULT_COLUMNS, lot: 'lot' } : DEFAULT_COLUMNS };
   let parts;
   try {
     const inputInfo = await stat(input);
@@ -394,13 +514,17 @@ async function main() {
     const bytes = Buffer.concat(chunks);
     if (bytes.length > MAX_BYTES) throw new Error('Save a UTF-8 CSV no larger than 4 MiB.');
     parts = readInspections(decodeCsvBytes(bytes), threshold, { names, required, mapped, grouped });
+    if (handoff) {
+      handoff.inputSha = createHash('sha256').update(bytes).digest('hex');
+      handoff.mappingSha = mappingSha;
+    }
   } catch (error) {
     const detail = error.code ? `Could not read the CSV (${error.code}). Check the file name and permissions.` : error.message;
     throw new Error(`${JSON.stringify(input)}: ${detail}`);
   }
   let report;
   if (grouped) {
-    report = await groupedFile({ parts, threshold, input, mapping, values, design, markdown });
+    report = await groupedFile({ parts, threshold, input, mapping, values, design, markdown, handoff });
   } else if (errors) {
     report = qualityFile(parts, threshold, markdown);
   } else {
