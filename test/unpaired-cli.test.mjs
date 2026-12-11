@@ -16,9 +16,10 @@ test('the unpaired subcommand reports both Monte Carlo estimates for each rule',
   assert.match(result.stdout, /^4 looks through 3,700 A and 3,100 B observations\.$/m);
   assert.match(result.stdout, /Null A=B=8\.00%; alternative A=8\.00%, B=10\.00%\./);
   assert.match(result.stdout, /False positive.*Power.*95% Monte Carlo intervals/);
-  for (const rule of ['Final look only', 'Repeated peeking', 'Alpha spending', 'Anytime-valid']) {
+  for (const rule of ['Final look only', 'Repeated peeking', 'Bonferroni split over looks', 'Anytime-valid']) {
     assert.match(result.stdout, new RegExp(`^${rule} +[\\d.]+% \\[.*\\] +[\\d.]+% \\[.*\\]$`, 'm'));
   }
+  assert.doesNotMatch(result.stdout, /^Alpha spending\s/m);
   assert.equal(run(...args).stdout, result.stdout);
 });
 

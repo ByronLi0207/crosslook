@@ -168,13 +168,15 @@ async function runUnpaired(args) {
   const { aTotal, bTotal } = schedule.at(-1);
   const count = number => number.toLocaleString('en-US');
   const lookLabel = schedule.length === 1 ? 'look' : 'looks';
+  const labels = { ...POLICY_LABELS, spending: 'Bonferroni split over looks' };
+  const labelWidth = Math.max(...Object.values(labels).map(label => label.length)) + 2;
   console.log(`Simulated unpaired A/B: ${count(trials)} trials per scenario, seed ${seed}.`);
   console.log(`${schedule.length} ${lookLabel} through ${count(aTotal)} A and ${count(bTotal)} B observations.`);
   console.log(`Target ${percentLabel(alpha)}. Null A=B=${percentLabel(baseline)}; alternative A=${percentLabel(baseline)}, B=${percentLabel(variant)}.`);
-  console.log(`${'Rule'.padEnd(policyColumnWidth)}${'False positive'.padEnd(27)}Power (95% Monte Carlo intervals for both)`);
-  for (const [key, label] of Object.entries(POLICY_LABELS)) {
+  console.log(`${'Rule'.padEnd(labelWidth)}${'False positive'.padEnd(27)}Power (95% Monte Carlo intervals for both)`);
+  for (const [key, label] of Object.entries(labels)) {
     const { falsePositive, power } = result[key];
-    console.log(label.padEnd(policyColumnWidth) + estimateLabel(falsePositive, trials).padEnd(27) + estimateLabel(power, trials));
+    console.log(label.padEnd(labelWidth) + estimateLabel(falsePositive, trials).padEnd(27) + estimateLabel(power, trials));
   }
   const sparse = (size, rate) => size * Math.min(rate, 1 - rate) < 5;
   if (schedule.some(look => sparse(look.aTotal, baseline) || sparse(look.bTotal, baseline) || sparse(look.bTotal, variant))) {

@@ -461,14 +461,16 @@ npx github:ByronLi0207/crosslook unpaired examples/checkout-traffic.csv --baseli
 Simulated unpaired A/B: 20,000 trials per scenario, seed 42.
 4 looks through 3,700 A and 3,100 B observations.
 Target 5.00%. Null A=B=8.00%; alternative A=8.00%, B=10.00%.
-Rule              False positive             Power (95% Monte Carlo intervals for both)
-Final look only   5.11% [4.81%, 5.42%]       81.57% [81.02%, 82.10%]
-Repeated peeking  12.42% [11.97%, 12.88%]    85.49% [84.99%, 85.97%]
-Alpha spending    3.58% [3.33%, 3.85%]       70.38% [69.74%, 71.01%]
-Anytime-valid     1.33% [1.18%, 1.50%]       59.99% [59.31%, 60.67%]
+Rule                         False positive             Power (95% Monte Carlo intervals for both)
+Final look only              5.11% [4.81%, 5.42%]       81.57% [81.02%, 82.10%]
+Repeated peeking             12.42% [11.97%, 12.88%]    85.49% [84.99%, 85.97%]
+Bonferroni split over looks  3.58% [3.33%, 3.85%]       70.38% [69.74%, 71.01%]
+Anytime-valid                1.33% [1.18%, 1.50%]       59.99% [59.31%, 60.67%]
 ```
 
 Set the rates and look schedule before collecting outcomes. The simulation assumes independent outcomes and stable arm rates. The z-based rules use a normal approximation. See the [two-sided block e-process](https://doi.org/10.1016/j.jspi.2023.106116).
+
+The Bonferroni split gives each scheduled look a share of the false-positive target equal to the number of new observations at that look divided by the planned total. With valid per-look p-values, the sum of the thresholds bounds the chance of any false positive, even when looks reuse data. The pooled z tests use approximate p-values, which can miss that target in finite samples.
 
 Set `--trials` to change the number of simulations per scenario and `--alpha` to change the false-positive target. Run `npx github:ByronLi0207/crosslook unpaired --help` for options.
 
